@@ -19,6 +19,8 @@ export function App() {
   const [systemLevel, setSystemLevel] = useState(0);
   const [backendSystemLevel, setBackendSystemLevel] = useState(0);
   const [backendMicrophoneLevel, setBackendMicrophoneLevel] = useState(0);
+  const [systemSpeaking, setSystemSpeaking] = useState(false);
+  const [microphoneSpeaking, setMicrophoneSpeaking] = useState(false);
   const [systemError, setSystemError] = useState<string | undefined>();
   const [microphoneError, setMicrophoneError] = useState<string | undefined>();
   const [isStartingSystem, setIsStartingSystem] = useState(false);
@@ -37,6 +39,7 @@ export function App() {
         setSystemState("error");
         setSystemError(message);
       },
+      onSpeechState: setSystemSpeaking,
     });
   }
   if (microphoneTransportRef.current === null) {
@@ -48,6 +51,7 @@ export function App() {
         setMicrophoneState("error");
         setMicrophoneError(message);
       },
+      onSpeechState: setMicrophoneSpeaking,
     });
   }
   if (systemCaptureRef.current === null) {
@@ -198,6 +202,7 @@ export function App() {
           <h2 id="backend-system-title">Backend / System</h2>
           <TransportStatus state={systemTransportState} />
           <AudioMeter label="Backend system audio level" level={backendSystemLevel} />
+          <SpeechStatus source="System" speaking={systemSpeaking} />
         </section>
         <section className="backend-audio" aria-labelledby="microphone-title">
           <h2 id="microphone-title">Microphone</h2>
@@ -214,6 +219,7 @@ export function App() {
           <h2 id="backend-microphone-title">Backend / Microphone</h2>
           <TransportStatus state={microphoneTransportState} />
           <AudioMeter label="Backend microphone audio level" level={backendMicrophoneLevel} />
+          <SpeechStatus source="Microphone" speaking={microphoneSpeaking} />
         </section>
       </section>
     </main>
@@ -237,6 +243,10 @@ function TransportStatus({ state }: { state: TransportState }) {
 function AudioMeter({ label, level }: { label: string; level: number }) {
   const percent = Math.round(level * 100);
   return <div aria-label={`${label}: ${percent}%`} aria-valuemax={100} aria-valuemin={0} aria-valuenow={percent} className="audio-meter" role="progressbar"><div className="audio-meter-level" style={{ width: `${percent}%` }} /></div>;
+}
+
+function SpeechStatus({ source, speaking }: { source: string; speaking: boolean }) {
+  return <p className={speaking ? "capture-status capturing" : "capture-status"}>{source}: {speaking ? "Speaking" : "Silent"}</p>;
 }
 
 function errorMessage(error: unknown, fallback: string): string {

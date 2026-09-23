@@ -4,6 +4,7 @@ export type AudioTransportCallbacks = {
   onLevel: (level: number) => void;
   onState: (state: "not-streaming" | "streaming" | "error") => void;
   onError: (message: string) => void;
+  onSpeechState: (speaking: boolean) => void;
 };
 
 const streamFormat = { sample_rate: 16_000, channels: 1, sample_format: "s16le" };
@@ -74,6 +75,11 @@ export class AudioTransport {
           this.callbacks.onLevel(Math.max(0, Math.min(1, message.level)));
           return;
         }
+        if (message.type === "speech.started") {
+          this.callbacks.onSpeechState(true);
+          return;
+        }
+        if (message.type === "speech.ended") this.callbacks.onSpeechState(false);
       });
       socket.addEventListener("error", () => failStart("Unable to connect the audio stream to the backend."));
       socket.addEventListener("close", () => {
@@ -85,6 +91,7 @@ export class AudioTransport {
           return;
         }
         this.callbacks.onLevel(0);
+        this.callbacks.onSpeechState(false);
         this.callbacks.onState("error");
         this.callbacks.onError("The backend audio stream was disconnected.");
       });
@@ -102,6 +109,7 @@ export class AudioTransport {
     if (socket?.readyState === WebSocket.OPEN) socket.send(JSON.stringify({ type: "audio.stop" }));
     socket?.close();
     this.callbacks.onLevel(0);
+    this.callbacks.onSpeechState(false);
     this.callbacks.onState("not-streaming");
   }
 
