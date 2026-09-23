@@ -122,3 +122,9 @@ button:disabled {
   margin: 1rem 0 0;
   color: #fca5a5;
 }
+
+.backend-audio {
+  margin-top: 1.5rem;
+  border-top: 1px solid #334155;
+  padding-top: 1.5rem;
+}

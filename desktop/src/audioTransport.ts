@@ -1,0 +1,122 @@
+export type AudioTransportCallbacks = {
+  onLevel: (level: number) => void;
+  onState: (state: "not-streaming" | "streaming" | "error") => void;
+  onError: (message: string) => void;
+};
+
+const streamFormat = {
+  sample_rate: 16_000,
+  channels: 1,
+  sample_format: "s16le",
+};
+
+/** Owns the WebSocket that carries raw PCM frames to the backend. */
+export class AudioTransport {
+  private readonly callbacks: AudioTransportCallbacks;
+  private socket: WebSocket | undefined;
+  private startTimeout: number | undefined;
+
+  constructor(callbacks: AudioTransportCallbacks) {
+    this.callbacks = callbacks;
+  }
+
+  start(url: string): Promise<void> {
+    this.stop();
+    return new Promise((resolve, reject) => {
+      const socket = new WebSocket(url);
+      let startSettled = false;
+      this.socket = socket;
+      socket.binaryType = "arraybuffer";
+
+      const failStart = (message: string) => {
+        if (startSettled) return;
+        startSettled = true;
+        this.clearStartTimeout();
+        this.callbacks.onState("error");
+        this.callbacks.onError(message);
+        reject(new Error(message));
+      };
+
+      socket.addEventListener("open", () => {
+        if (socket !== this.socket) {
+          socket.close();
+          return;
+        }
+        socket.send(JSON.stringify({ type: "audio.start", format: streamFormat }));
+        this.startTimeout = window.setTimeout(() => {
+          failStart("The backend did not confirm the audio stream in time.");
+          socket.close();
+        }, 5_000);
+      });
+
+      socket.addEventListener("message", (event) => {
+        if (typeof event.data !== "string") return;
+        let message: unknown;
+        try {
+          message = JSON.parse(event.data);
+        } catch {
+          return;
+        }
+        if (!isRecord(message) || typeof message.type !== "string") return;
+
+        if (message.type === "audio.status" && message.status === "streaming") {
+          if (!startSettled) {
+            startSettled = true;
+            this.clearStartTimeout();
+            this.callbacks.onState("streaming");
+            resolve();
+          }
+          return;
+        }
+        if (message.type === "audio.level" && typeof message.level === "number") {
+          this.callbacks.onLevel(Math.max(0, Math.min(1, message.level)));
+          return;
+        }
+        if (message.type === "audio.error") {
+          failStart(typeof message.message === "string" ? message.message : "The backend rejected the audio stream.");
+        }
+      });
+
+      socket.addEventListener("error", () => {
+        failStart("Unable to connect the system-audio stream to the backend.");
+      });
+      socket.addEventListener("close", () => {
+        if (socket !== this.socket) return;
+        this.socket = undefined;
+        this.clearStartTimeout();
+        if (!startSettled) {
+          failStart("The backend closed the audio stream before it started.");
+          return;
+        }
+        this.callbacks.onLevel(0);
+        this.callbacks.onState("error");
+        this.callbacks.onError("The backend audio stream was disconnected.");
+      });
+    });
+  }
+
+  sendAudio(frame: ArrayBuffer): void {
+    if (this.socket?.readyState === WebSocket.OPEN) this.socket.send(frame);
+  }
+
+  stop(): void {
+    this.clearStartTimeout();
+    const socket = this.socket;
+    this.socket = undefined;
+    if (socket?.readyState === WebSocket.OPEN) socket.send(JSON.stringify({ type: "audio.stop" }));
+    socket?.close();
+    this.callbacks.onLevel(0);
+    this.callbacks.onState("not-streaming");
+  }
+
+  private clearStartTimeout(): void {
+    if (this.startTimeout !== undefined) {
+      window.clearTimeout(this.startTimeout);
+      this.startTimeout = undefined;
+    }
+  }
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null;
+}
