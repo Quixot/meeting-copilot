@@ -1,4 +1,4 @@
-const { app, BrowserWindow } = require("electron");
+const { app, BrowserWindow, desktopCapturer, session } = require("electron");
 const path = require("node:path");
 
 const isDevelopment = !app.isPackaged;
@@ -20,7 +20,36 @@ function createWindow() {
   }
 }
 
+function configureSystemAudioCapture() {
+  session.defaultSession.setDisplayMediaRequestHandler(
+    async (request, callback) => {
+      if (process.platform !== "win32" || !request.audioRequested) {
+        callback(null);
+        return;
+      }
+
+      try {
+        const sources = await desktopCapturer.getSources({
+          types: ["screen"],
+          thumbnailSize: { width: 0, height: 0 },
+        });
+        const source = sources[0];
+
+        if (!source) {
+          callback(null);
+          return;
+        }
+
+        callback({ video: source, audio: "loopback" });
+      } catch {
+        callback(null);
+      }
+    },
+  );
+}
+
 app.whenReady().then(() => {
+  configureSystemAudioCapture();
   createWindow();
 
   app.on("activate", () => {
@@ -35,4 +64,3 @@ app.on("window-all-closed", () => {
     app.quit();
   }
 });
-
