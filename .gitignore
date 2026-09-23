@@ -20,3 +20,6 @@ desktop/dist/
 Thumbs.db
 .vscode/
 
+
+# Local Knowledge Base data
+data/

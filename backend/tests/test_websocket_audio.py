@@ -21,7 +21,7 @@ def test_websocket_accepts_binary_pcm_and_returns_a_source_level() -> None:
 
     with client.websocket_connect("/ws") as websocket:
         start_stream(websocket, "system")
-        websocket.send_bytes(struct.pack("<hhhh", 8_000, -8_000, 8_000, -8_000))
+        websocket.send_bytes(struct.pack("<h", 8_000) * 320)
         response = websocket.receive_json()
 
     assert response["type"] == "audio.level"
@@ -37,7 +37,7 @@ def test_system_and_microphone_streams_keep_independent_levels() -> None:
             start_stream(system_socket, "system")
             start_stream(microphone_socket, "microphone")
             system_socket.send_bytes(bytes(640))
-            microphone_socket.send_bytes(struct.pack("<hhhh", 8_000, -8_000, 8_000, -8_000))
+            microphone_socket.send_bytes(struct.pack("<h", 8_000) * 320)
             system_level = system_socket.receive_json()
             microphone_level = microphone_socket.receive_json()
 

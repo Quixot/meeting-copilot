@@ -29,10 +29,10 @@ From the repository root in WSL2:
 ```bash
 cd backend
 uv sync --python 3.13 --group dev
-uv run uvicorn meeting_copilot_backend.main:app --app-dir src --reload --host 0.0.0.0 --port 8000
+uv run uvicorn meeting_copilot_backend.main:app --app-dir src --reload --host 0.0.0.0 --port 8765
 ```
 
-Check the HTTP service at `http://127.0.0.1:8000/health`. The WebSocket endpoint is `ws://127.0.0.1:8000/ws`.
+Check the HTTP service at `http://127.0.0.1:8765/health`. The WebSocket endpoint is `ws://127.0.0.1:8765/ws`.
 
 ## Run the desktop app
 
@@ -50,12 +50,12 @@ If Codex is running in WSL2, invoke the native Windows environment explicitly:
 powershell.exe -NoProfile -Command "Set-Location 'C:\dev\meeting-copilot\desktop'; npm install; npm run dev"
 ```
 
-The desktop uses `ws://127.0.0.1:8000/ws` by default and automatically displays either **Backend connected** or **Backend disconnected**.
+The desktop uses `http://127.0.0.1:8765` as its shared backend base URL by default; WebSocket connections derive `ws://127.0.0.1:8765/ws` from it and automatically displays either **Backend connected** or **Backend disconnected**.
 
 If your Windows-to-WSL2 localhost forwarding is unavailable, provide a reachable backend address when starting Vite:
 
 ```powershell
-$env:VITE_BACKEND_WS_URL = "ws://<wsl-ip>:8000/ws"
+$env:VITE_BACKEND_HTTP_URL = "http://<wsl-ip>:8765"
 npm run dev
 ```
 

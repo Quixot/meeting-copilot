@@ -1,9 +1,10 @@
 import { useEffect, useRef, useState } from "react";
 
 import { AudioTransport, type TranscriptEntry } from "./audioTransport";
+import { backendWebSocketUrl } from "./backendUrl";
 import { PcmAudioCapture } from "./systemAudioCapture";
+import { KnowledgeBaseView } from "./KnowledgeBaseView";
 
-const backendWebSocketUrl = import.meta.env.VITE_BACKEND_WS_URL ?? "ws://127.0.0.1:8000/ws";
 
 type ConnectionState = "connected" | "disconnected";
 type CaptureState = "not-capturing" | "capturing" | "error";
@@ -11,6 +12,7 @@ type MicrophoneState = "not-capturing" | "capturing" | "permission-denied" | "er
 type TransportState = "not-streaming" | "streaming" | "error";
 
 export function App() {
+  const [view, setView] = useState<"meeting" | "knowledge">("meeting");
   const [connectionState, setConnectionState] = useState<ConnectionState>("disconnected");
   const [systemState, setSystemState] = useState<CaptureState>("not-capturing");
   const [microphoneState, setMicrophoneState] = useState<MicrophoneState>("not-capturing");
@@ -94,7 +96,7 @@ export function App() {
     let reconnectTimer: number | undefined;
     let disposed = false;
     const connect = () => {
-      socket = new WebSocket(backendWebSocketUrl);
+      socket = new WebSocket(backendWebSocketUrl());
       socket.addEventListener("open", () => {
         setConnectionState("connected");
         socket?.send("ping");
@@ -130,7 +132,7 @@ export function App() {
     setSystemError(undefined);
     setIsStartingSystem(true);
     try {
-      await systemTransportRef.current?.start(backendWebSocketUrl);
+      await systemTransportRef.current?.start(backendWebSocketUrl());
       await systemCaptureRef.current?.start();
       setSystemState("capturing");
     } catch (error) {
@@ -154,7 +156,7 @@ export function App() {
     setMicrophoneError(undefined);
     setIsStartingMicrophone(true);
     try {
-      await microphoneTransportRef.current?.start(backendWebSocketUrl);
+      await microphoneTransportRef.current?.start(backendWebSocketUrl());
       await microphoneCaptureRef.current?.start();
       setMicrophoneState("capturing");
     } catch (error) {
@@ -185,7 +187,11 @@ export function App() {
 
   return (
     <main className="app-shell">
-      <section className="status-card" aria-live="polite">
+      <nav className="app-nav" aria-label="Primary navigation">
+        <button className={view === "meeting" ? "active" : ""} onClick={() => setView("meeting")} type="button">Meeting</button>
+        <button className={view === "knowledge" ? "active" : ""} onClick={() => setView("knowledge")} type="button">Knowledge Base</button>
+      </nav>
+      {view === "knowledge" ? <KnowledgeBaseView /> : <section className="status-card" aria-live="polite">
         <p className="eyebrow">Desktop foundation</p>
         <h1>Meeting Copilot</h1>
         <p className={isConnected ? "status connected" : "status disconnected"}>
@@ -236,7 +242,7 @@ export function App() {
           <AudioMeter label="Backend microphone audio level" level={backendMicrophoneLevel} />
           <SpeechStatus source="Microphone" speaking={microphoneSpeaking} />
         </section>
-      </section>
+      </section>}
     </main>
   );
 }

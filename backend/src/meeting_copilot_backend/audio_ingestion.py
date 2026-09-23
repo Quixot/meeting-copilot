@@ -2,6 +2,14 @@ import math
 import struct
 from dataclasses import dataclass
 
+from meeting_copilot_backend.speech_segmentation import (
+    FRAME_BYTES,
+    SegmentationResult,
+    SpeechDetector,
+    SpeechSegmenter,
+    WebRtcSpeechDetector,
+)
+
 TARGET_SAMPLE_RATE = 16_000
 TARGET_CHANNELS = 1
 TARGET_SAMPLE_FORMAT = "s16le"
@@ -29,12 +37,21 @@ class AudioFormat:
         return cls(sample_rate, channels, sample_format)
 
 
+@dataclass(frozen=True)
+class AudioIngestionResult:
+    level: float
+    segmentation: SegmentationResult
+
+
 class AudioIngestor:
-    # One WebSocket session owns one independently negotiated audio source.
-    def __init__(self) -> None:
+    """One WebSocket session owns one independently configured source and VAD state."""
+
+    def __init__(self, detector: SpeechDetector | None = None) -> None:
         self.latest_level = 0.0
         self.source: str | None = None
         self._is_configured = False
+        self._detector = detector
+        self._segmenter: SpeechSegmenter | None = None
 
     def configure(self, source: object, format_value: object) -> None:
         if not isinstance(source, str) or source not in AUDIO_SOURCES:
@@ -47,9 +64,10 @@ class AudioIngestor:
             )
         self.latest_level = 0.0
         self.source = source
+        self._segmenter = SpeechSegmenter(source, self._detector or WebRtcSpeechDetector())
         self._is_configured = True
 
-    def ingest(self, frame: bytes) -> float:
+    def ingest(self, frame: bytes) -> AudioIngestionResult:
         if not self._is_configured:
             raise ValueError("Audio frames require an audio.start control message first.")
         if not frame:
@@ -58,12 +76,18 @@ class AudioIngestor:
             raise ValueError("Audio frame exceeds the maximum size.")
         if len(frame) % 2 != 0:
             raise ValueError("Audio frame must contain complete 16-bit samples.")
+        if len(frame) != FRAME_BYTES:
+            raise ValueError("Audio frames must contain exactly one 20 ms PCM frame.")
         sample_count = len(frame) // 2
         sum_of_squares = sum(sample * sample for (sample,) in struct.iter_unpack("<h", frame))
         self.latest_level = min(1.0, math.sqrt(sum_of_squares / sample_count) / 32_768)
-        return self.latest_level
+        assert self._segmenter is not None
+        return AudioIngestionResult(self.latest_level, self._segmenter.process(frame))
 
     def stop(self) -> None:
         self.latest_level = 0.0
         self.source = None
         self._is_configured = False
+        if self._segmenter is not None:
+            self._segmenter.reset()
+        self._segmenter = None

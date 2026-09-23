@@ -1,2 +1,1 @@
 """Meeting Copilot backend package."""
-

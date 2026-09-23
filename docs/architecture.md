@@ -7,7 +7,7 @@ Meeting Copilot currently has two processes:
 - `desktop/` is an Electron application with a React and TypeScript renderer built by Vite.
 - `backend/` is a Python 3.13 FastAPI service managed by uv.
 
-The desktop opens a minimal window and React renders the application UI. The renderer connects directly to the backend WebSocket at `ws://127.0.0.1:8000/ws` by default. The backend also provides `GET /health` for a simple HTTP connectivity check.
+The desktop opens a minimal window and React renders the application UI. The renderer connects directly to the backend WebSocket at `ws://127.0.0.1:8765/ws` by default. The backend also provides `GET /health` for a simple HTTP connectivity check.
 
 ## Windows and WSL2 boundary
 
@@ -16,7 +16,7 @@ Development uses the same repository from two environments:
 - Windows: `C:\dev\meeting-copilot`, where Electron is developed, executed, and verified with Windows Node.js and npm.
 - WSL2 Ubuntu: `/mnt/c/dev/meeting-copilot`, where the Python backend is developed and run with Python, uv, pytest, and Ruff.
 
-Windows normally forwards `localhost` traffic to WSL2. With that setting available, Electron on Windows reaches Uvicorn in WSL2 through `127.0.0.1:8000`. If localhost forwarding is disabled or a different host is needed, set `VITE_BACKEND_WS_URL` before starting the desktop application.
+Windows normally forwards `localhost` traffic to WSL2. With that setting available, Electron on Windows reaches Uvicorn in WSL2 through `127.0.0.1:8765`. If localhost forwarding is disabled or a different host is needed, set `VITE_BACKEND_HTTP_URL` before starting the desktop application.
 
 When a development agent is operating from WSL2, it must launch or test the desktop through `powershell.exe` or `cmd.exe` so Windows Node.js, npm, and Electron are used. WSLg Electron is not a valid desktop verification path. Linux and Windows Electron dependencies must remain separate; platform-specific `node_modules` cannot be shared between the two environments.
 
@@ -27,6 +27,20 @@ When a development agent is operating from WSL2, it must launch or test the desk
 - React owns presentation and backend connection status.
 
 No business logic belongs in Electron for this milestone.
+
+## Realtime speech segmentation
+
+Each source-tagged 20 ms PCM stream has its own backend AudioIngestor, mode 3 WebRTC VAD detector, and segmentation state. System and microphone frames are never mixed.
+
+The segmenter uses 200 ms of in-memory pre-roll, 160 ms of consecutive voiced frames before a speech.started event, and 300 ms of silence before speech.ended. It emits source-tagged events over the existing audio WebSocket and makes a completed in-memory segment available to a future transcription component. It does not persist or transcribe audio.
+
+## Local transcription
+
+Completed in-memory speech segments are passed from the segmentation result to a focused transcription service. The service lazily loads one faster-whisper base.en model in the WSL2 backend, performs CPU INT8 inference outside the asyncio event loop, and emits source-tagged transcript events over the existing audio WebSocket.
+
+Transcripts are displayed only in the current desktop session. The backend does not persist audio or transcript text. WebRTC VAD remains authoritative for segmentation, so faster-whisper VAD filtering is disabled.
+
+Version 1 intentionally uses the English-only base.en model. Multilingual transcription is a planned extension; it can switch the centralized transcription configuration to a multilingual model without changing the transport, segmentation, WebSocket, or UI boundaries.
 
 ## Future extension points
 
