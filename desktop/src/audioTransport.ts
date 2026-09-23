@@ -1,10 +1,14 @@
 export type AudioSource = "system" | "microphone";
 
+export type TranscriptEntry = { source: AudioSource; text: string; language: string; transcriptionMs: number; };
+
 export type AudioTransportCallbacks = {
   onLevel: (level: number) => void;
   onState: (state: "not-streaming" | "streaming" | "error") => void;
   onError: (message: string) => void;
   onSpeechState: (speaking: boolean) => void;
+  onTranscript: (entry: TranscriptEntry) => void;
+  onTranscriptionError: (message: string) => void;
 };
 
 const streamFormat = { sample_rate: 16_000, channels: 1, sample_format: "s16le" };
@@ -80,6 +84,13 @@ export class AudioTransport {
           return;
         }
         if (message.type === "speech.ended") this.callbacks.onSpeechState(false);
+        if (message.type === "transcript.completed" && typeof message.text === "string" && typeof message.language === "string" && typeof message.transcription_ms === "number") {
+          this.callbacks.onTranscript({ source: this.source, text: message.text, language: message.language, transcriptionMs: message.transcription_ms });
+          return;
+        }
+        if (message.type === "transcript.error") {
+          this.callbacks.onTranscriptionError(typeof message.message === "string" ? message.message : "Transcription failed.");
+        }
       });
       socket.addEventListener("error", () => failStart("Unable to connect the audio stream to the backend."));
       socket.addEventListener("close", () => {

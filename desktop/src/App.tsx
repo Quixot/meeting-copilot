@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 
-import { AudioTransport } from "./audioTransport";
+import { AudioTransport, type TranscriptEntry } from "./audioTransport";
 import { PcmAudioCapture } from "./systemAudioCapture";
 
 const backendWebSocketUrl = import.meta.env.VITE_BACKEND_WS_URL ?? "ws://127.0.0.1:8000/ws";
@@ -21,6 +21,8 @@ export function App() {
   const [backendMicrophoneLevel, setBackendMicrophoneLevel] = useState(0);
   const [systemSpeaking, setSystemSpeaking] = useState(false);
   const [microphoneSpeaking, setMicrophoneSpeaking] = useState(false);
+  const [transcriptEntries, setTranscriptEntries] = useState<TranscriptEntry[]>([]);
+  const [transcriptionError, setTranscriptionError] = useState<string | undefined>();
   const [systemError, setSystemError] = useState<string | undefined>();
   const [microphoneError, setMicrophoneError] = useState<string | undefined>();
   const [isStartingSystem, setIsStartingSystem] = useState(false);
@@ -40,6 +42,8 @@ export function App() {
         setSystemError(message);
       },
       onSpeechState: setSystemSpeaking,
+      onTranscript: (entry) => setTranscriptEntries((entries) => [...entries, entry]),
+      onTranscriptionError: setTranscriptionError,
     });
   }
   if (microphoneTransportRef.current === null) {
@@ -52,6 +56,8 @@ export function App() {
         setMicrophoneError(message);
       },
       onSpeechState: setMicrophoneSpeaking,
+      onTranscript: (entry) => setTranscriptEntries((entries) => [...entries, entry]),
+      onTranscriptionError: setTranscriptionError,
     });
   }
   if (systemCaptureRef.current === null) {
@@ -186,6 +192,15 @@ export function App() {
           <span aria-hidden="true" className="status-indicator" />
           Backend {connectionState}
         </p>
+        <section className="backend-audio" aria-labelledby="live-transcript-title">
+          <h2 id="live-transcript-title">Live Transcript</h2>
+          {transcriptionError && <p className="capture-error">{transcriptionError}</p>}
+          {transcriptEntries.length === 0 ? <p className="capture-status">No transcript entries yet</p> : (
+            <ol className="transcript-list">
+              {transcriptEntries.map((entry, index) => <li key={index}><strong>{entry.source === "microphone" ? "Me" : "Others"}:</strong> {entry.text}</li>)}
+            </ol>
+          )}
+        </section>
         <section className="system-audio" aria-labelledby="system-audio-title">
           <h2 id="system-audio-title">System Audio</h2>
           <CaptureStatus state={systemState} />
