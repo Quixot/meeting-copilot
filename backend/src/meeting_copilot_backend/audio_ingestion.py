@@ -6,6 +6,7 @@ TARGET_SAMPLE_RATE = 16_000
 TARGET_CHANNELS = 1
 TARGET_SAMPLE_FORMAT = "s16le"
 MAX_FRAME_BYTES = 8_192
+AUDIO_SOURCES = frozenset({"system", "microphone"})
 
 
 @dataclass(frozen=True)
@@ -29,21 +30,23 @@ class AudioFormat:
 
 
 class AudioIngestor:
-    # Validates target PCM frames and calculates their normalized RMS level.
+    # One WebSocket session owns one independently negotiated audio source.
     def __init__(self) -> None:
         self.latest_level = 0.0
+        self.source: str | None = None
         self._is_configured = False
 
-    def configure(self, value: object) -> None:
-        audio_format = AudioFormat.from_control_message(value)
-        expected_format = AudioFormat(
-            TARGET_SAMPLE_RATE, TARGET_CHANNELS, TARGET_SAMPLE_FORMAT
-        )
+    def configure(self, source: object, format_value: object) -> None:
+        if not isinstance(source, str) or source not in AUDIO_SOURCES:
+            raise ValueError("Audio source must be system or microphone.")
+        audio_format = AudioFormat.from_control_message(format_value)
+        expected_format = AudioFormat(TARGET_SAMPLE_RATE, TARGET_CHANNELS, TARGET_SAMPLE_FORMAT)
         if audio_format != expected_format:
             raise ValueError(
                 "Unsupported audio format. Expected mono 16 kHz signed 16-bit little-endian PCM."
             )
         self.latest_level = 0.0
+        self.source = source
         self._is_configured = True
 
     def ingest(self, frame: bytes) -> float:
@@ -62,4 +65,5 @@ class AudioIngestor:
 
     def stop(self) -> None:
         self.latest_level = 0.0
+        self.source = None
         self._is_configured = False

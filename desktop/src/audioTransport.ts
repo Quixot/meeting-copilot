@@ -1,22 +1,22 @@
+export type AudioSource = "system" | "microphone";
+
 export type AudioTransportCallbacks = {
   onLevel: (level: number) => void;
   onState: (state: "not-streaming" | "streaming" | "error") => void;
   onError: (message: string) => void;
 };
 
-const streamFormat = {
-  sample_rate: 16_000,
-  channels: 1,
-  sample_format: "s16le",
-};
+const streamFormat = { sample_rate: 16_000, channels: 1, sample_format: "s16le" };
 
-/** Owns the WebSocket that carries raw PCM frames to the backend. */
+/** Owns one source-tagged WebSocket that carries raw PCM frames to the backend. */
 export class AudioTransport {
   private readonly callbacks: AudioTransportCallbacks;
+  private readonly source: AudioSource;
   private socket: WebSocket | undefined;
   private startTimeout: number | undefined;
 
-  constructor(callbacks: AudioTransportCallbacks) {
+  constructor(source: AudioSource, callbacks: AudioTransportCallbacks) {
+    this.source = source;
     this.callbacks = callbacks;
   }
 
@@ -27,7 +27,6 @@ export class AudioTransport {
       let startSettled = false;
       this.socket = socket;
       socket.binaryType = "arraybuffer";
-
       const failStart = (message: string) => {
         if (startSettled) return;
         startSettled = true;
@@ -42,13 +41,12 @@ export class AudioTransport {
           socket.close();
           return;
         }
-        socket.send(JSON.stringify({ type: "audio.start", format: streamFormat }));
+        socket.send(JSON.stringify({ type: "audio.start", source: this.source, format: streamFormat }));
         this.startTimeout = window.setTimeout(() => {
           failStart("The backend did not confirm the audio stream in time.");
           socket.close();
         }, 5_000);
       });
-
       socket.addEventListener("message", (event) => {
         if (typeof event.data !== "string") return;
         let message: unknown;
@@ -58,7 +56,11 @@ export class AudioTransport {
           return;
         }
         if (!isRecord(message) || typeof message.type !== "string") return;
-
+        if (message.type === "audio.error") {
+          failStart(typeof message.message === "string" ? message.message : "The backend rejected the audio stream.");
+          return;
+        }
+        if (message.source !== this.source) return;
         if (message.type === "audio.status" && message.status === "streaming") {
           if (!startSettled) {
             startSettled = true;
@@ -72,14 +74,8 @@ export class AudioTransport {
           this.callbacks.onLevel(Math.max(0, Math.min(1, message.level)));
           return;
         }
-        if (message.type === "audio.error") {
-          failStart(typeof message.message === "string" ? message.message : "The backend rejected the audio stream.");
-        }
       });
-
-      socket.addEventListener("error", () => {
-        failStart("Unable to connect the system-audio stream to the backend.");
-      });
+      socket.addEventListener("error", () => failStart("Unable to connect the audio stream to the backend."));
       socket.addEventListener("close", () => {
         if (socket !== this.socket) return;
         this.socket = undefined;

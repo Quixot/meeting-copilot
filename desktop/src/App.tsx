@@ -1,46 +1,82 @@
 import { useEffect, useRef, useState } from "react";
 
 import { AudioTransport } from "./audioTransport";
-import { SystemAudioCapture } from "./systemAudioCapture";
+import { PcmAudioCapture } from "./systemAudioCapture";
 
 const backendWebSocketUrl = import.meta.env.VITE_BACKEND_WS_URL ?? "ws://127.0.0.1:8000/ws";
 
 type ConnectionState = "connected" | "disconnected";
 type CaptureState = "not-capturing" | "capturing" | "error";
+type MicrophoneState = "not-capturing" | "capturing" | "permission-denied" | "error";
 type TransportState = "not-streaming" | "streaming" | "error";
 
 export function App() {
   const [connectionState, setConnectionState] = useState<ConnectionState>("disconnected");
-  const [captureState, setCaptureState] = useState<CaptureState>("not-capturing");
-  const [transportState, setTransportState] = useState<TransportState>("not-streaming");
-  const [audioLevel, setAudioLevel] = useState(0);
-  const [backendAudioLevel, setBackendAudioLevel] = useState(0);
-  const [captureError, setCaptureError] = useState<string | undefined>();
-  const [transportError, setTransportError] = useState<string | undefined>();
-  const [isStartingCapture, setIsStartingCapture] = useState(false);
-  const transportRef = useRef<AudioTransport | null>(null);
-  const captureRef = useRef<SystemAudioCapture | null>(null);
+  const [systemState, setSystemState] = useState<CaptureState>("not-capturing");
+  const [microphoneState, setMicrophoneState] = useState<MicrophoneState>("not-capturing");
+  const [systemTransportState, setSystemTransportState] = useState<TransportState>("not-streaming");
+  const [microphoneTransportState, setMicrophoneTransportState] = useState<TransportState>("not-streaming");
+  const [systemLevel, setSystemLevel] = useState(0);
+  const [backendSystemLevel, setBackendSystemLevel] = useState(0);
+  const [backendMicrophoneLevel, setBackendMicrophoneLevel] = useState(0);
+  const [systemError, setSystemError] = useState<string | undefined>();
+  const [microphoneError, setMicrophoneError] = useState<string | undefined>();
+  const [isStartingSystem, setIsStartingSystem] = useState(false);
+  const [isStartingMicrophone, setIsStartingMicrophone] = useState(false);
+  const systemTransportRef = useRef<AudioTransport | null>(null);
+  const microphoneTransportRef = useRef<AudioTransport | null>(null);
+  const systemCaptureRef = useRef<PcmAudioCapture | null>(null);
+  const microphoneCaptureRef = useRef<PcmAudioCapture | null>(null);
 
-  if (transportRef.current === null) {
-    transportRef.current = new AudioTransport({
-      onLevel: setBackendAudioLevel,
-      onState: setTransportState,
+  if (systemTransportRef.current === null) {
+    systemTransportRef.current = new AudioTransport("system", {
+      onLevel: setBackendSystemLevel,
+      onState: setSystemTransportState,
       onError: (message) => {
-        captureRef.current?.stop(false);
-        setCaptureState("error");
-        setTransportError(message);
+        systemCaptureRef.current?.stop(false);
+        setSystemState("error");
+        setSystemError(message);
       },
     });
   }
-  if (captureRef.current === null) {
-    captureRef.current = new SystemAudioCapture({
-      onAudioFrame: (frame) => transportRef.current?.sendAudio(frame),
-      onLevel: setAudioLevel,
-      onStopped: () => {
-        transportRef.current?.stop();
-        setCaptureState("not-capturing");
+  if (microphoneTransportRef.current === null) {
+    microphoneTransportRef.current = new AudioTransport("microphone", {
+      onLevel: setBackendMicrophoneLevel,
+      onState: setMicrophoneTransportState,
+      onError: (message) => {
+        microphoneCaptureRef.current?.stop(false);
+        setMicrophoneState("error");
+        setMicrophoneError(message);
       },
     });
+  }
+  if (systemCaptureRef.current === null) {
+    systemCaptureRef.current = new PcmAudioCapture(
+      {
+        onAudioFrame: (frame) => systemTransportRef.current?.sendAudio(frame),
+        onLevel: setSystemLevel,
+        onStopped: () => {
+          systemTransportRef.current?.stop();
+          setSystemState("not-capturing");
+        },
+      },
+      () => navigator.mediaDevices.getDisplayMedia({ audio: true, video: true }),
+      "Windows system audio",
+    );
+  }
+  if (microphoneCaptureRef.current === null) {
+    microphoneCaptureRef.current = new PcmAudioCapture(
+      {
+        onAudioFrame: (frame) => microphoneTransportRef.current?.sendAudio(frame),
+        onLevel: () => undefined,
+        onStopped: () => {
+          microphoneTransportRef.current?.stop();
+          setMicrophoneState("not-capturing");
+        },
+      },
+      () => navigator.mediaDevices.getUserMedia({ audio: true, video: false }),
+      "Windows microphone",
+    );
   }
 
   useEffect(() => {
@@ -68,44 +104,74 @@ export function App() {
   }, []);
 
   useEffect(() => {
-    const capture = captureRef.current;
-    const transport = transportRef.current;
+    const systemCapture = systemCaptureRef.current;
+    const microphoneCapture = microphoneCaptureRef.current;
+    const systemTransport = systemTransportRef.current;
+    const microphoneTransport = microphoneTransportRef.current;
     return () => {
-      capture?.stop(false);
-      transport?.stop();
+      systemCapture?.stop(false);
+      microphoneCapture?.stop(false);
+      systemTransport?.stop();
+      microphoneTransport?.stop();
     };
   }, []);
 
-  const startCapture = async () => {
-    setCaptureError(undefined);
-    setTransportError(undefined);
-    setIsStartingCapture(true);
+  const startSystemCapture = async () => {
+    setSystemError(undefined);
+    setIsStartingSystem(true);
     try {
-      await transportRef.current?.start(backendWebSocketUrl);
-      await captureRef.current?.start();
-      setCaptureState("capturing");
+      await systemTransportRef.current?.start(backendWebSocketUrl);
+      await systemCaptureRef.current?.start();
+      setSystemState("capturing");
     } catch (error) {
-      captureRef.current?.stop(false);
-      transportRef.current?.stop();
-      setCaptureState("error");
-      setCaptureError(error instanceof Error ? error.message : "Unable to start system audio capture.");
+      systemCaptureRef.current?.stop(false);
+      systemTransportRef.current?.stop();
+      setSystemState("error");
+      setSystemError(errorMessage(error, "Unable to start system audio capture."));
     } finally {
-      setIsStartingCapture(false);
+      setIsStartingSystem(false);
     }
   };
 
-  const stopCapture = () => {
-    captureRef.current?.stop();
-    transportRef.current?.stop();
-    setCaptureState("not-capturing");
-    setCaptureError(undefined);
-    setTransportError(undefined);
+  const stopSystemCapture = () => {
+    systemCaptureRef.current?.stop();
+    systemTransportRef.current?.stop();
+    setSystemState("not-capturing");
+    setSystemError(undefined);
+  };
+
+  const startMicrophoneCapture = async () => {
+    setMicrophoneError(undefined);
+    setIsStartingMicrophone(true);
+    try {
+      await microphoneTransportRef.current?.start(backendWebSocketUrl);
+      await microphoneCaptureRef.current?.start();
+      setMicrophoneState("capturing");
+    } catch (error) {
+      microphoneCaptureRef.current?.stop(false);
+      microphoneTransportRef.current?.stop();
+      const permissionDenied = isPermissionDenied(error);
+      setMicrophoneState(permissionDenied ? "permission-denied" : "error");
+      setMicrophoneError(
+        permissionDenied
+          ? "Microphone permission was denied. Allow microphone access in Windows and try again."
+          : errorMessage(error, "Unable to start microphone capture."),
+      );
+    } finally {
+      setIsStartingMicrophone(false);
+    }
+  };
+
+  const stopMicrophoneCapture = () => {
+    microphoneCaptureRef.current?.stop();
+    microphoneTransportRef.current?.stop();
+    setMicrophoneState("not-capturing");
+    setMicrophoneError(undefined);
   };
 
   const isConnected = connectionState === "connected";
-  const isCapturing = captureState === "capturing";
-  const meterPercent = Math.round(audioLevel * 100);
-  const backendMeterPercent = Math.round(backendAudioLevel * 100);
+  const isSystemCapturing = systemState === "capturing";
+  const isMicrophoneCapturing = microphoneState === "capturing";
 
   return (
     <main className="app-shell">
@@ -118,39 +184,65 @@ export function App() {
         </p>
         <section className="system-audio" aria-labelledby="system-audio-title">
           <h2 id="system-audio-title">System Audio</h2>
-          <p className={isCapturing ? "capture-status capturing" : "capture-status"}>
-            {captureState === "not-capturing" && "Not capturing"}
-            {captureState === "capturing" && "Capturing"}
-            {captureState === "error" && "Error"}
-          </p>
-          <AudioMeter label="System audio level" percent={meterPercent} />
+          <CaptureStatus state={systemState} />
+          <AudioMeter label="System audio level" level={systemLevel} />
           <div className="capture-actions">
-            <button disabled={isCapturing || isStartingCapture} onClick={startCapture} type="button">
-              {isStartingCapture ? "Starting…" : "Start Capture"}
+            <button disabled={isSystemCapturing || isStartingSystem} onClick={startSystemCapture} type="button">
+              {isStartingSystem ? "Starting…" : "Start Capture"}
             </button>
-            <button disabled={!isCapturing} onClick={stopCapture} type="button">Stop Capture</button>
+            <button disabled={!isSystemCapturing} onClick={stopSystemCapture} type="button">Stop Capture</button>
           </div>
-          {captureError && <p className="capture-error">{captureError}</p>}
+          {systemError && <p className="capture-error">{systemError}</p>}
         </section>
-        <section className="backend-audio" aria-labelledby="backend-audio-title">
-          <h2 id="backend-audio-title">Backend audio</h2>
-          <p className={transportState === "streaming" ? "capture-status capturing" : "capture-status"}>
-            {transportState === "not-streaming" && "Not streaming"}
-            {transportState === "streaming" && "Streaming"}
-            {transportState === "error" && "Error"}
-          </p>
-          <AudioMeter label="Backend audio level" percent={backendMeterPercent} />
-          {transportError && <p className="capture-error">{transportError}</p>}
+        <section className="backend-audio" aria-labelledby="backend-system-title">
+          <h2 id="backend-system-title">Backend / System</h2>
+          <TransportStatus state={systemTransportState} />
+          <AudioMeter label="Backend system audio level" level={backendSystemLevel} />
+        </section>
+        <section className="backend-audio" aria-labelledby="microphone-title">
+          <h2 id="microphone-title">Microphone</h2>
+          <MicrophoneStatus state={microphoneState} />
+          <div className="capture-actions">
+            <button disabled={isMicrophoneCapturing || isStartingMicrophone} onClick={startMicrophoneCapture} type="button">
+              {isStartingMicrophone ? "Starting…" : "Start Microphone"}
+            </button>
+            <button disabled={!isMicrophoneCapturing} onClick={stopMicrophoneCapture} type="button">Stop Microphone</button>
+          </div>
+          {microphoneError && <p className="capture-error">{microphoneError}</p>}
+        </section>
+        <section className="backend-audio" aria-labelledby="backend-microphone-title">
+          <h2 id="backend-microphone-title">Backend / Microphone</h2>
+          <TransportStatus state={microphoneTransportState} />
+          <AudioMeter label="Backend microphone audio level" level={backendMicrophoneLevel} />
         </section>
       </section>
     </main>
   );
 }
 
-function AudioMeter({ label, percent }: { label: string; percent: number }) {
-  return (
-    <div aria-label={`${label}: ${percent}%`} aria-valuemax={100} aria-valuemin={0} aria-valuenow={percent} className="audio-meter" role="progressbar">
-      <div className="audio-meter-level" style={{ width: `${percent}%` }} />
-    </div>
-  );
+function CaptureStatus({ state }: { state: CaptureState }) {
+  return <p className={state === "capturing" ? "capture-status capturing" : "capture-status"}>{state === "capturing" ? "Capturing" : state === "error" ? "Error" : "Not capturing"}</p>;
+}
+
+function MicrophoneStatus({ state }: { state: MicrophoneState }) {
+  const label = state === "capturing" ? "Capturing" : state === "permission-denied" ? "Permission denied" : state === "error" ? "Error" : "Not capturing";
+  return <p className={state === "capturing" ? "capture-status capturing" : "capture-status"}>{label}</p>;
+}
+
+function TransportStatus({ state }: { state: TransportState }) {
+  const label = state === "streaming" ? "Streaming" : state === "error" ? "Error" : "Not streaming";
+  return <p className={state === "streaming" ? "capture-status capturing" : "capture-status"}>{label}</p>;
+}
+
+function AudioMeter({ label, level }: { label: string; level: number }) {
+  const percent = Math.round(level * 100);
+  return <div aria-label={`${label}: ${percent}%`} aria-valuemax={100} aria-valuemin={0} aria-valuenow={percent} className="audio-meter" role="progressbar"><div className="audio-meter-level" style={{ width: `${percent}%` }} /></div>;
+}
+
+function errorMessage(error: unknown, fallback: string): string {
+  return error instanceof Error ? error.message : fallback;
+}
+
+function isPermissionDenied(error: unknown): boolean {
+  return error instanceof DOMException && error.name === "NotAllowedError";
 }

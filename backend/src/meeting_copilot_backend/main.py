@@ -36,7 +36,9 @@ async def websocket_endpoint(websocket: WebSocket) -> None:
                 except ValueError as error:
                     await send_audio_error(websocket, str(error))
                     continue
-                await websocket.send_json({"type": "audio.level", "level": level})
+                await websocket.send_json(
+                    {"type": "audio.level", "source": ingestor.source, "level": level}
+                )
     except WebSocketDisconnect:
         pass
     finally:
@@ -62,15 +64,20 @@ async def handle_control_message(
         return is_streaming
     if message.get("type") == "audio.start":
         try:
-            ingestor.configure(message.get("format"))
+            ingestor.configure(message.get("source"), message.get("format"))
         except ValueError as error:
             await send_audio_error(websocket, str(error))
             return False
-        await websocket.send_json({"type": "audio.status", "status": "streaming"})
+        await websocket.send_json(
+            {"type": "audio.status", "source": ingestor.source, "status": "streaming"}
+        )
         return True
     if message.get("type") == "audio.stop":
+        source = ingestor.source
         ingestor.stop()
-        await websocket.send_json({"type": "audio.status", "status": "not-streaming"})
+        await websocket.send_json(
+            {"type": "audio.status", "source": source, "status": "not-streaming"}
+        )
         return False
     await send_audio_error(websocket, "Unsupported control message.")
     return is_streaming

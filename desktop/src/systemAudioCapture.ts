@@ -1,15 +1,19 @@
-export type SystemAudioCaptureCallbacks = {
+export type PcmAudioCaptureCallbacks = {
   onAudioFrame: (frame: ArrayBuffer) => void;
   onLevel: (level: number) => void;
   onStopped: () => void;
 };
 
+type StreamProvider = () => Promise<MediaStream>;
+
 const targetSampleRate = 16_000;
 const frameSamples = 320;
 
-/** Owns the browser media stream, local meter, and PCM AudioWorklet. */
-export class SystemAudioCapture {
-  private readonly callbacks: SystemAudioCaptureCallbacks;
+/** Reusable media-stream capture pipeline for one isolated PCM source. */
+export class PcmAudioCapture {
+  private readonly callbacks: PcmAudioCaptureCallbacks;
+  private readonly streamProvider: StreamProvider;
+  private readonly sourceLabel: string;
   private audioContext: AudioContext | undefined;
   private analyser: AnalyserNode | undefined;
   private source: MediaStreamAudioSourceNode | undefined;
@@ -19,17 +23,23 @@ export class SystemAudioCapture {
   private samples: Uint8Array<ArrayBuffer> | undefined;
   private animationFrame: number | undefined;
 
-  constructor(callbacks: SystemAudioCaptureCallbacks) {
+  constructor(
+    callbacks: PcmAudioCaptureCallbacks,
+    streamProvider: StreamProvider,
+    sourceLabel: string,
+  ) {
     this.callbacks = callbacks;
+    this.streamProvider = streamProvider;
+    this.sourceLabel = sourceLabel;
   }
 
   async start(): Promise<void> {
     this.stop(false);
-    const stream = await navigator.mediaDevices.getDisplayMedia({ audio: true, video: true });
+    const stream = await this.streamProvider();
     const audioTracks = stream.getAudioTracks();
     if (audioTracks.length === 0) {
       stream.getTracks().forEach((track) => track.stop());
-      throw new Error("Windows did not provide a system-audio track. Check that system audio capture is available.");
+      throw new Error(`${this.sourceLabel} did not provide an audio track.`);
     }
 
     const audioContext = new AudioContext();
