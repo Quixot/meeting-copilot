@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 
-import { AudioTransport, type TranscriptEntry } from "./audioTransport";
+import { AudioTransport, type ContextResult, type TranscriptEntry } from "./audioTransport";
 import { backendWebSocketUrl } from "./backendUrl";
 import { PcmAudioCapture } from "./systemAudioCapture";
 import { KnowledgeBaseView } from "./KnowledgeBaseView";
@@ -25,10 +25,13 @@ export function App() {
   const [microphoneSpeaking, setMicrophoneSpeaking] = useState(false);
   const [transcriptEntries, setTranscriptEntries] = useState<TranscriptEntry[]>([]);
   const [transcriptionError, setTranscriptionError] = useState<string | undefined>();
+  const [contextResults, setContextResults] = useState<ContextResult[]>([]);
+  const [contextError, setContextError] = useState<string | undefined>();
   const [systemError, setSystemError] = useState<string | undefined>();
   const [microphoneError, setMicrophoneError] = useState<string | undefined>();
   const [isStartingSystem, setIsStartingSystem] = useState(false);
   const [isStartingMicrophone, setIsStartingMicrophone] = useState(false);
+  const meetingSessionIdRef = useRef(crypto.randomUUID());
   const systemTransportRef = useRef<AudioTransport | null>(null);
   const microphoneTransportRef = useRef<AudioTransport | null>(null);
   const systemCaptureRef = useRef<PcmAudioCapture | null>(null);
@@ -46,7 +49,13 @@ export function App() {
       onSpeechState: setSystemSpeaking,
       onTranscript: (entry) => setTranscriptEntries((entries) => [...entries, entry]),
       onTranscriptionError: setTranscriptionError,
-    });
+      onContext: (results) => {
+        console.info(`[App] context.updated received results=`);
+        setContextResults(results);
+        console.info(`[App] Relevant Context state set results=`);
+      },
+      onContextError: setContextError,
+    }, meetingSessionIdRef.current);
   }
   if (microphoneTransportRef.current === null) {
     microphoneTransportRef.current = new AudioTransport("microphone", {
@@ -60,7 +69,13 @@ export function App() {
       onSpeechState: setMicrophoneSpeaking,
       onTranscript: (entry) => setTranscriptEntries((entries) => [...entries, entry]),
       onTranscriptionError: setTranscriptionError,
-    });
+      onContext: (results) => {
+        console.info(`[App] context.updated received results=`);
+        setContextResults(results);
+        console.info(`[App] Relevant Context state set results=`);
+      },
+      onContextError: setContextError,
+    }, meetingSessionIdRef.current);
   }
   if (systemCaptureRef.current === null) {
     systemCaptureRef.current = new PcmAudioCapture(
@@ -206,6 +221,10 @@ export function App() {
               {transcriptEntries.map((entry, index) => <li key={index}><strong>{entry.source === "microphone" ? "Me" : "Others"}:</strong> {entry.text}</li>)}
             </ol>
           )}
+        </section>
+        <section className="backend-audio" aria-labelledby="relevant-context-title">
+          <h2 id="relevant-context-title">Relevant Context</h2>
+          {contextError ? <p className="capture-error">{contextError}</p> : contextResults.length === 0 ? <p className="capture-status">No relevant context yet</p> : <ol className="context-list">{contextResults.map((result) => <li key={result.chunk_id}><strong>{result.filename}</strong>{result.section && <span> · {result.section}</span>}{result.page_number && <span> · Page {result.page_number}</span>}<p>{result.text}</p><small>{result.similarity.toFixed(2)}</small></li>)}</ol>}
         </section>
         <section className="system-audio" aria-labelledby="system-audio-title">
           <h2 id="system-audio-title">System Audio</h2>

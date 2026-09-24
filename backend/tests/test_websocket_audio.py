@@ -8,7 +8,14 @@ AUDIO_FORMAT = {"sample_rate": 16_000, "channels": 1, "sample_format": "s16le"}
 
 
 def start_stream(websocket: object, source: str) -> None:
-    websocket.send_json({"type": "audio.start", "source": source, "format": AUDIO_FORMAT})
+    websocket.send_json(
+        {
+            "type": "audio.start",
+            "meeting_session_id": "test-meeting",
+            "source": source,
+            "format": AUDIO_FORMAT,
+        }
+    )
     assert websocket.receive_json() == {
         "type": "audio.status",
         "source": source,

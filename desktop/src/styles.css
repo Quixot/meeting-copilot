@@ -138,3 +138,7 @@ button:disabled {
 .knowledge-list li { display: flex; justify-content: space-between; gap: 1rem; margin: 0.75rem 0; }
 .knowledge-results li { border-bottom: 1px solid #334155; margin: 1rem 0; padding-bottom: 0.75rem; }
 .knowledge-results p { color: #cbd5e1; }
+.context-list { padding-left: 1.25rem; }
+.context-list li { border-bottom: 1px solid #334155; margin: 0.75rem 0; padding-bottom: 0.75rem; }
+.context-list p { color: #cbd5e1; margin: 0.5rem 0; }
+.context-list small { color: #94a3b8; }

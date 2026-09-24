@@ -1,6 +1,7 @@
 export type AudioSource = "system" | "microphone";
 
 export type TranscriptEntry = { source: AudioSource; text: string; language: string; transcriptionMs: number; };
+export type ContextResult = { document_id: string; filename: string; chunk_id: string; chunk_index: number; page_number: number | null; section: string | null; text: string; similarity: number; };
 
 export type AudioTransportCallbacks = {
   onLevel: (level: number) => void;
@@ -9,6 +10,8 @@ export type AudioTransportCallbacks = {
   onSpeechState: (speaking: boolean) => void;
   onTranscript: (entry: TranscriptEntry) => void;
   onTranscriptionError: (message: string) => void;
+  onContext: (results: ContextResult[]) => void;
+  onContextError: (message: string) => void;
 };
 
 const streamFormat = { sample_rate: 16_000, channels: 1, sample_format: "s16le" };
@@ -20,7 +23,7 @@ export class AudioTransport {
   private socket: WebSocket | undefined;
   private startTimeout: number | undefined;
 
-  constructor(source: AudioSource, callbacks: AudioTransportCallbacks) {
+  constructor(source: AudioSource, callbacks: AudioTransportCallbacks, private readonly meetingSessionId: string) {
     this.source = source;
     this.callbacks = callbacks;
   }
@@ -46,7 +49,7 @@ export class AudioTransport {
           socket.close();
           return;
         }
-        socket.send(JSON.stringify({ type: "audio.start", source: this.source, format: streamFormat }));
+        socket.send(JSON.stringify({ type: "audio.start", meeting_session_id: this.meetingSessionId, source: this.source, format: streamFormat }));
         this.startTimeout = window.setTimeout(() => {
           failStart("The backend did not confirm the audio stream in time.");
           socket.close();
@@ -63,6 +66,20 @@ export class AudioTransport {
         if (!isRecord(message) || typeof message.type !== "string") return;
         if (message.type === "audio.error") {
           failStart(typeof message.message === "string" ? message.message : "The backend rejected the audio stream.");
+          return;
+        }
+        if (message.type === "context.updated" && Array.isArray(message.results)) {
+          console.info(`[audioTransport:] received context.updated`);
+          console.info(`[audioTransport:] parsed context.updated results=`);
+          console.info(`[audioTransport:] invoking context callback`);
+          this.callbacks.onContext(message.results as ContextResult[]);
+          return;
+        }
+        if (message.type === "context.error") {
+          const contextError = typeof message.message === "string" ? message.message : "Relevant context is unavailable.";
+          console.info(`[audioTransport:] received context.error`);
+          console.info("Meeting context error:", contextError);
+          this.callbacks.onContextError(contextError);
           return;
         }
         if (message.source !== this.source) return;

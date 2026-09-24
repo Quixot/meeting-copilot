@@ -16,20 +16,58 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from meeting_copilot_backend.audio_ingestion import AudioIngestor
+from meeting_copilot_backend.context_retrieval import MeetingContextRetriever
 from meeting_copilot_backend.embeddings import EmbeddingService, SentenceTransformerEmbedder
 from meeting_copilot_backend.knowledge_database import get_session
 from meeting_copilot_backend.knowledge_models import Document
 from meeting_copilot_backend.knowledge_schemas import DocumentResponse, SearchRequest, SearchResult
 from meeting_copilot_backend.knowledge_service import DocumentIngestionService
+from meeting_copilot_backend.meeting_sessions import MeetingSessionRegistry
 from meeting_copilot_backend.retrieval import RetrievalService
 from meeting_copilot_backend.speech_segmentation import CompletedSpeechSegment
 from meeting_copilot_backend.transcription import FasterWhisperBackend, TranscriptionService
 
 logger = logging.getLogger(__name__)
+context_logger = logging.getLogger("meeting_copilot_backend.context")
+
+
+def configure_development_logging() -> None:
+    """Keep application diagnostics visible without logging WebSocket PCM frames."""
+
+    application_logger = logging.getLogger("meeting_copilot_backend")
+    application_logger.setLevel(logging.INFO)
+    context_logger.setLevel(logging.INFO)
+    context_logger.propagate = False
+    context_logger.disabled = False
+    if not any(
+        getattr(handler, "_meeting_context_handler", False) for handler in context_logger.handlers
+    ):
+        handler = logging.StreamHandler()
+        handler._meeting_context_handler = True
+        handler.setFormatter(logging.Formatter("%(levelname)s: %(name)s: %(message)s"))
+        context_logger.addHandler(handler)
+    for name in (
+        "uvicorn.protocols.websockets",
+        "websockets",
+        "websockets.client",
+        "websockets.server",
+    ):
+        logging.getLogger(name).setLevel(logging.INFO)
+
+
+configure_development_logging()
+context_logger.info(
+    "Meeting context diagnostics enabled effective_level=%s handlers=%s propagate=%s disabled=%s",
+    context_logger.getEffectiveLevel(),
+    len(context_logger.handlers),
+    context_logger.propagate,
+    context_logger.disabled,
+)
 transcription_service = TranscriptionService(FasterWhisperBackend())
 embedding_service = EmbeddingService(SentenceTransformerEmbedder())
 knowledge_service = DocumentIngestionService(embedding_service)
 retrieval_service = RetrievalService(embedding_service)
+meeting_sessions = MeetingSessionRegistry(retrieval_service)
 app = FastAPI(title="Meeting Copilot Backend")
 app.add_middleware(
     CORSMiddleware,
@@ -81,6 +119,8 @@ async def health() -> dict[str, str]:
 @app.websocket("/ws")
 async def websocket_endpoint(websocket: WebSocket) -> None:
     ingestor = AudioIngestor()
+    context_retriever: MeetingContextRetriever | None = None
+    meeting_session_id: str | None = None
     pending: set[asyncio.Task[None]] = set()
     is_streaming = False
     await websocket.accept()
@@ -90,9 +130,33 @@ async def websocket_endpoint(websocket: WebSocket) -> None:
             if message["type"] == "websocket.disconnect":
                 break
             if "text" in message and message["text"] is not None:
+                raw_control = message["text"]
                 is_streaming = await handle_control_message(
-                    websocket, message["text"], ingestor, is_streaming
+                    websocket, raw_control, ingestor, is_streaming
                 )
+                try:
+                    control = json.loads(raw_control)
+                except json.JSONDecodeError:
+                    control = {}
+                if (
+                    isinstance(control, dict)
+                    and control.get("type") == "audio.start"
+                    and is_streaming
+                ):
+                    session_value = control.get("meeting_session_id")
+                    if not isinstance(session_value, str) or not session_value:
+                        await send_audio_error(websocket, "A meeting_session_id is required.")
+                        is_streaming = False
+                    else:
+                        meeting_session_id = session_value
+                        context_retriever = meeting_sessions.activate(
+                            meeting_session_id, ingestor.source, websocket, websocket.send_json
+                        )
+                if isinstance(control, dict) and control.get("type") == "audio.stop":
+                    await meeting_sessions.deactivate(
+                        meeting_session_id, ingestor.source, websocket
+                    )
+                    context_retriever = None
                 continue
             if "bytes" in message and message["bytes"] is not None:
                 if not is_streaming:
@@ -112,19 +176,28 @@ async def websocket_endpoint(websocket: WebSocket) -> None:
                         payload["duration_ms"] = event.duration_ms
                     await websocket.send_json(payload)
                 segment = result.segmentation.completed_segment
-                if segment is not None:
-                    task = asyncio.create_task(emit_transcript(websocket, segment))
+                if segment is not None and context_retriever is not None:
+                    task = asyncio.create_task(
+                        emit_transcript(websocket, segment, context_retriever, meeting_session_id)
+                    )
                     pending.add(task)
                     task.add_done_callback(pending.discard)
     except WebSocketDisconnect:
         pass
     finally:
+        source = ingestor.source
         ingestor.stop()
         for task in pending:
             task.cancel()
+        await meeting_sessions.deactivate(meeting_session_id, source, websocket)
 
 
-async def emit_transcript(websocket: WebSocket, segment: CompletedSpeechSegment) -> None:
+async def emit_transcript(
+    websocket: WebSocket,
+    segment: CompletedSpeechSegment,
+    context_retriever: MeetingContextRetriever,
+    meeting_session_id: str | None,
+) -> None:
     try:
         result = await transcription_service.transcribe(segment)
         if result is None:
@@ -147,6 +220,18 @@ async def emit_transcript(websocket: WebSocket, segment: CompletedSpeechSegment)
                 "realtime_factor": result.realtime_factor,
             }
         )
+        context_logger.info(
+            "Transcript pipeline reached session=%s source=%s",
+            meeting_session_id,
+            result.source,
+        )
+        context_logger.info(
+            "Transcript completed session=%s source=%s excerpt=%r",
+            meeting_session_id,
+            result.source,
+            result.text[:80],
+        )
+        context_retriever.add(result)
     except asyncio.CancelledError:
         raise
     except Exception:
