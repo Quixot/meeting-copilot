@@ -8,7 +8,8 @@ from typing import Awaitable, Callable
 
 from meeting_copilot_backend.context_retrieval import MeetingContextRetriever
 from meeting_copilot_backend.retrieval import RetrievalService
-from meeting_copilot_backend.suggestions import FakeSuggestionGenerator, SuggestionCoordinator
+from meeting_copilot_backend.suggestion_provider import create_suggestion_generator
+from meeting_copilot_backend.suggestions import SuggestionCoordinator
 
 logger = logging.getLogger("meeting_copilot_backend.context")
 Emitter = Callable[[dict[str, object]], Awaitable[None]]
@@ -36,7 +37,7 @@ class MeetingSessionRegistry:
                     self._retrieval, lambda event: self._emit(session_id, event)
                 ),
                 SuggestionCoordinator(
-                    FakeSuggestionGenerator(), lambda event: self._emit(session_id, event)
+                    create_suggestion_generator(), lambda event: self._emit(session_id, event)
                 ),
             )
             self._sessions[session_id] = state

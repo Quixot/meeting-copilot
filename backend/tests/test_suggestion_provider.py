@@ -1,0 +1,215 @@
+import json
+from types import SimpleNamespace
+from uuid import UUID
+
+import pytest
+from pydantic import ValidationError
+
+from meeting_copilot_backend.suggestion_provider import (
+    PROVIDER_JSON_SCHEMA,
+    SYSTEM_PROMPT,
+    OpenAICompatibleSuggestionGenerator,
+    SuggestionProviderConfig,
+    create_suggestion_generator,
+    render_knowledge,
+    render_request,
+)
+from meeting_copilot_backend.suggestions import (
+    FakeSuggestionGenerator,
+    MeetingUtterance,
+    Suggestion,
+    SuggestionRequest,
+)
+
+
+class FakeClient:
+    def __init__(self, responses: list[object]) -> None:
+        self.responses = responses
+        self.calls: list[dict[str, object]] = []
+        self.chat = SimpleNamespace(completions=SimpleNamespace(create=self.create))
+
+    async def create(self, **kwargs: object) -> object:
+        self.calls.append(kwargs)
+        response = self.responses.pop(0)
+        if isinstance(response, Exception):
+            raise response
+        return SimpleNamespace(choices=[SimpleNamespace(message=SimpleNamespace(content=response))])
+
+
+def request() -> SuggestionRequest:
+    return SuggestionRequest(
+        utterances=[
+            MeetingUtterance(source="microphone", text="We should preserve the Python backend."),
+            MeetingUtterance(
+                source="system", text="The desktop owns operating system integration."
+            ),
+        ],
+        context_results=[
+            {
+                "chunk_id": "chunk-a",
+                "filename": "architecture.md",
+                "section": "Responsibilities",
+                "text": "Python owns business logic.",
+            },
+            {
+                "chunk_id": "chunk-b",
+                "filename": "architecture.md",
+                "page_number": 2,
+                "text": "Electron owns OS integration.",
+            },
+        ],
+        meeting_instructions="Keep decisions grounded.",
+        recent_suggestions=[Suggestion(kind="question", text="What owns audio capture?")],
+    )
+
+
+def generator(responses: list[object]) -> tuple[OpenAICompatibleSuggestionGenerator, FakeClient]:
+    provider = OpenAICompatibleSuggestionGenerator(
+        SuggestionProviderConfig(provider="openai_compatible")
+    )
+    client = FakeClient(responses)
+    provider._client = client
+    return provider, client
+
+
+@pytest.mark.anyio
+async def test_request_uses_strict_schema_and_renders_prompt_sections() -> None:
+    provider, client = generator([json.dumps({"suggestions": []})])
+    await provider.generate(request())
+
+    call = client.calls[0]
+    response_format = call["response_format"]
+    assert response_format["type"] == "json_schema"
+    schema = response_format["json_schema"]["schema"]
+    assert schema["additionalProperties"] is False
+    assert schema["properties"]["suggestions"]["maxItems"] == 3
+    assert schema["properties"]["suggestions"]["items"]["additionalProperties"] is False
+    assert "fact" in schema["properties"]["suggestions"]["items"]["properties"]["kind"]["enum"]
+    prompt = call["messages"][1]["content"]
+    assert "Me: We should preserve" in prompt
+    assert "Others: The desktop owns" in prompt
+    assert "[K1]" in prompt and "[K2]" in prompt
+    assert "MEETING INSTRUCTIONS" in prompt and "RECENT SUGGESTIONS" in prompt
+
+
+@pytest.mark.anyio
+async def test_valid_response_maps_evidence_and_generates_domain_id() -> None:
+    provider, _ = generator(
+        [
+            json.dumps(
+                {
+                    "suggestions": [
+                        {
+                            "kind": "fact",
+                            "text": "Keep Python logic separate.",
+                            "evidence_refs": ["K2", "K999"],
+                        }
+                    ]
+                }
+            )
+        ]
+    )
+    response = await provider.generate(request())
+
+    assert response.suggestions[0].evidence_chunk_ids == ["chunk-b"]
+    assert UUID(response.suggestions[0].id)
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("kind", ["fact", "previous_decision", "contradiction", "technical_risk"])
+async def test_grounded_kinds_without_valid_evidence_are_dropped(kind: str) -> None:
+    provider, _ = generator(
+        [
+            json.dumps(
+                {"suggestions": [{"kind": kind, "text": "Ground this.", "evidence_refs": ["K999"]}]}
+            )
+        ]
+    )
+    assert (await provider.generate(request())).suggestions == []
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    "kind", ["question", "suggested_response", "action", "missing_information"]
+)
+async def test_conversational_kinds_allow_empty_evidence(kind: str) -> None:
+    provider, _ = generator(
+        [json.dumps({"suggestions": [{"kind": kind, "text": "Ask this.", "evidence_refs": []}]})]
+    )
+    assert (await provider.generate(request())).suggestions[0].evidence_chunk_ids == []
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    "content",
+    [
+        "not json",
+        json.dumps({"suggestions": [{"kind": "invalid", "text": "x", "evidence_refs": []}]}),
+        json.dumps({"suggestions": [{"kind": "question", "evidence_refs": []}]}),
+    ],
+)
+async def test_malformed_or_invalid_content_raises_recoverable_error(content: str) -> None:
+    provider, _ = generator([content])
+    with pytest.raises((json.JSONDecodeError, ValidationError)):
+        await provider.generate(request())
+
+
+@pytest.mark.anyio
+async def test_provider_failure_then_later_success_recovers() -> None:
+    provider, _ = generator([TimeoutError("timed out"), json.dumps({"suggestions": []})])
+    with pytest.raises(TimeoutError):
+        await provider.generate(request())
+    assert (await provider.generate(request())).suggestions == []
+
+
+def test_factory_selects_fake_or_openai_compatible() -> None:
+    assert isinstance(
+        create_suggestion_generator(SuggestionProviderConfig(provider="fake")),
+        FakeSuggestionGenerator,
+    )
+    assert isinstance(
+        create_suggestion_generator(SuggestionProviderConfig(provider="openai_compatible")),
+        OpenAICompatibleSuggestionGenerator,
+    )
+
+
+def test_render_helpers_preserve_reference_mapping() -> None:
+    knowledge, references = render_knowledge(request().context_results)
+    assert references == {"K1": "chunk-a", "K2": "chunk-b"}
+    assert "[K1]" in knowledge and "[K2]" in knowledge
+    assert "MEETING INSTRUCTIONS" in render_request(request(), knowledge)
+    assert PROVIDER_JSON_SCHEMA["properties"]["suggestions"]["maxItems"] == 3
+
+
+def test_system_prompt_preserves_category_grounding_and_silence_policy() -> None:
+    assert "contradiction, previous_decision, technical_risk" in SYSTEM_PROMPT
+    assert "previous_decision: use only when supplied knowledge explicitly records" in SYSTEM_PROMPT
+    assert "contradiction: use only when a current proposal conflicts" in SYSTEM_PROMPT
+    assert (
+        "technical_risk: use only when supplied knowledge supports a concrete downside"
+        in SYSTEM_PROMPT
+    )
+    assert "missing_information: use when a decision or action needs a fact absent" in SYSTEM_PROMPT
+    assert "suggested_response: write the actual concise words" in SYSTEM_PROMPT
+    assert "fact, previous_decision, contradiction, and technical_risk" in SYSTEM_PROMPT
+    assert "authentication, audit logging, direct SQL or ORM exposure" in SYSTEM_PROMPT
+    assert "Greetings, acknowledgements, harmless known facts" in SYSTEM_PROMPT
+    assert (
+        "If the only possible output would be generic advice, return an empty suggestions list."
+        in SYSTEM_PROMPT
+    )
+    assert "Prefer zero or one strong suggestion." in SYSTEM_PROMPT
+
+
+def test_system_prompt_clarifies_current_event_and_recent_suggestion_policy() -> None:
+    assert "most useful current meeting event" in SYSTEM_PROMPT
+    assert "priority order is not global" in SYSTEM_PROMPT
+    assert "do not let it suppress a newly created" in SYSTEM_PROMPT
+    assert "State exactly what is missing declaratively" in SYSTEM_PROMPT
+    assert "actual interrogative words worth asking aloud" in SYSTEM_PROMPT
+    assert (
+        "presentation form only when a reply is the genuine immediate conversational need"
+        in SYSTEM_PROMPT
+    )
+    assert "RECENT SUGGESTIONS are information already surfaced" in SYSTEM_PROMPT
+    assert "Prefer silence over paraphrasing an already surfaced action" in SYSTEM_PROMPT

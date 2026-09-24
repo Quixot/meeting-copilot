@@ -11,6 +11,8 @@ from uuid import uuid4
 
 from pydantic import BaseModel, Field
 
+from meeting_copilot_backend.suggestion_deduplication import postprocess_suggestions
+
 logger = logging.getLogger("meeting_copilot_backend.suggestions")
 
 SuggestionKind = Literal[
@@ -74,6 +76,7 @@ class FakeSuggestionGenerator:
 @dataclass(frozen=True)
 class SuggestionConfig:
     window_size: int = 6
+    recent_suggestions_size: int = 6
     debounce_seconds: float = 2.0
 
 
@@ -88,6 +91,7 @@ class SuggestionCoordinator:
         self._emit = emit
         self._config = config
         self._utterances: deque[MeetingUtterance] = deque(maxlen=config.window_size)
+        self._recent_suggestions: deque[Suggestion] = deque(maxlen=config.recent_suggestions_size)
         self._generation = 0
         self._task: asyncio.Task[None] | None = None
 
@@ -117,20 +121,24 @@ class SuggestionCoordinator:
                 len(self._utterances),
                 len(results),
             )
-            request = SuggestionRequest(utterances=list(self._utterances), context_results=results)
+            request = SuggestionRequest(
+                utterances=list(self._utterances),
+                context_results=results,
+                recent_suggestions=list(self._recent_suggestions),
+            )
             logger.info("SuggestionRequest constructed generation=%s", generation)
             response = await self._generator.generate(request)
+            suggestions = postprocess_suggestions(request, response.suggestions)
             if generation == self._generation:
-                logger.info("FakeSuggestionGenerator returned count=%s", len(response.suggestions))
-                logger.info("suggestion.updated created count=%s", len(response.suggestions))
+                logger.info("Suggestion generator returned count=%s", len(suggestions))
+                logger.info("suggestion.updated created count=%s", len(suggestions))
                 await self._emit(
                     {
                         "type": "suggestion.updated",
-                        "suggestions": [
-                            item.model_dump(mode="json") for item in response.suggestions
-                        ],
+                        "suggestions": [item.model_dump(mode="json") for item in suggestions],
                     }
                 )
+                self._recent_suggestions.extend(suggestions)
         except asyncio.CancelledError:
             raise
         except Exception:
