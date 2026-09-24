@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 
-import { AudioTransport, type ContextResult, type TranscriptEntry } from "./audioTransport";
+import { AudioTransport, type ContextResult, type Suggestion, type TranscriptEntry } from "./audioTransport";
 import { backendWebSocketUrl } from "./backendUrl";
 import { PcmAudioCapture } from "./systemAudioCapture";
 import { KnowledgeBaseView } from "./KnowledgeBaseView";
@@ -27,6 +27,8 @@ export function App() {
   const [transcriptionError, setTranscriptionError] = useState<string | undefined>();
   const [contextResults, setContextResults] = useState<ContextResult[]>([]);
   const [contextError, setContextError] = useState<string | undefined>();
+  const [suggestions, setSuggestions] = useState<Suggestion[]>([]);
+  const [suggestionError, setSuggestionError] = useState<string | undefined>();
   const [systemError, setSystemError] = useState<string | undefined>();
   const [microphoneError, setMicrophoneError] = useState<string | undefined>();
   const [isStartingSystem, setIsStartingSystem] = useState(false);
@@ -55,6 +57,8 @@ export function App() {
         console.info(`[App] Relevant Context state set results=`);
       },
       onContextError: setContextError,
+      onSuggestions: setSuggestions,
+      onSuggestionError: setSuggestionError,
     }, meetingSessionIdRef.current);
   }
   if (microphoneTransportRef.current === null) {
@@ -75,6 +79,8 @@ export function App() {
         console.info(`[App] Relevant Context state set results=`);
       },
       onContextError: setContextError,
+      onSuggestions: setSuggestions,
+      onSuggestionError: setSuggestionError,
     }, meetingSessionIdRef.current);
   }
   if (systemCaptureRef.current === null) {
@@ -222,6 +228,7 @@ export function App() {
             </ol>
           )}
         </section>
+        <section className="backend-audio" aria-labelledby="suggestions-title"><h2 id="suggestions-title">Suggestions</h2>{suggestionError ? <p className="capture-error">{suggestionError}</p> : suggestions.length === 0 ? <p className="capture-status">No suggestions yet</p> : <ol className="context-list">{suggestions.map((suggestion) => <li key={suggestion.id}><strong>{suggestion.kind.replaceAll("_", " ")}</strong><p>{suggestion.text}</p></li>)}</ol>}</section>
         <section className="backend-audio" aria-labelledby="relevant-context-title">
           <h2 id="relevant-context-title">Relevant Context</h2>
           {contextError ? <p className="capture-error">{contextError}</p> : contextResults.length === 0 ? <p className="capture-status">No relevant context yet</p> : <ol className="context-list">{contextResults.map((result) => <li key={result.chunk_id}><strong>{result.filename}</strong>{result.section && <span> · {result.section}</span>}{result.page_number && <span> · Page {result.page_number}</span>}<p>{result.text}</p><small>{result.similarity.toFixed(2)}</small></li>)}</ol>}

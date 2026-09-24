@@ -231,6 +231,7 @@ async def emit_transcript(
             result.source,
             result.text[:80],
         )
+        meeting_sessions.add_utterance(meeting_session_id, result.source, result.text)
         context_retriever.add(result)
     except asyncio.CancelledError:
         raise

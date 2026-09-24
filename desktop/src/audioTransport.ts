@@ -2,6 +2,7 @@ export type AudioSource = "system" | "microphone";
 
 export type TranscriptEntry = { source: AudioSource; text: string; language: string; transcriptionMs: number; };
 export type ContextResult = { document_id: string; filename: string; chunk_id: string; chunk_index: number; page_number: number | null; section: string | null; text: string; similarity: number; };
+export type Suggestion = { id: string; kind: string; text: string; evidence_chunk_ids: string[] };
 
 export type AudioTransportCallbacks = {
   onLevel: (level: number) => void;
@@ -12,6 +13,8 @@ export type AudioTransportCallbacks = {
   onTranscriptionError: (message: string) => void;
   onContext: (results: ContextResult[]) => void;
   onContextError: (message: string) => void;
+  onSuggestions: (suggestions: Suggestion[]) => void;
+  onSuggestionError: (message: string) => void;
 };
 
 const streamFormat = { sample_rate: 16_000, channels: 1, sample_format: "s16le" };
@@ -68,16 +71,20 @@ export class AudioTransport {
           failStart(typeof message.message === "string" ? message.message : "The backend rejected the audio stream.");
           return;
         }
+        if (message.type === "suggestion.updated" && Array.isArray(message.suggestions)) {
+          this.callbacks.onSuggestions(message.suggestions as Suggestion[]);
+          return;
+        }
+        if (message.type === "suggestion.error") {
+          this.callbacks.onSuggestionError(typeof message.message === "string" ? message.message : "Suggestions are unavailable.");
+          return;
+        }
         if (message.type === "context.updated" && Array.isArray(message.results)) {
-          console.info(`[audioTransport:] received context.updated`);
-          console.info(`[audioTransport:] parsed context.updated results=`);
-          console.info(`[audioTransport:] invoking context callback`);
           this.callbacks.onContext(message.results as ContextResult[]);
           return;
         }
         if (message.type === "context.error") {
           const contextError = typeof message.message === "string" ? message.message : "Relevant context is unavailable.";
-          console.info(`[audioTransport:] received context.error`);
           console.info("Meeting context error:", contextError);
           this.callbacks.onContextError(contextError);
           return;
