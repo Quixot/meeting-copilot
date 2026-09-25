@@ -1,9 +1,19 @@
 import { useEffect, useRef, useState } from "react";
 
-import { AudioTransport, type ContextResult, type Suggestion, type TranscriptEntry } from "./audioTransport";
+import {
+  AudioTransport,
+  type AudioSource,
+  type AudioStartOptions,
+  type ContextResult,
+  type Suggestion,
+  type TranscriptEntry,
+} from "./audioTransport";
 import { backendWebSocketUrl } from "./backendUrl";
-import { PcmAudioCapture } from "./systemAudioCapture";
 import { KnowledgeBaseView } from "./KnowledgeBaseView";
+import { freezeMeetingSkills, pruneSelectedSkillIds, type MeetingSkillSnapshot } from "./meetingSkills";
+import { SkillsView } from "./SkillsView";
+import type { SkillSummary } from "./skillsApi";
+import { PcmAudioCapture } from "./systemAudioCapture";
 
 
 type ConnectionState = "connected" | "disconnected";
@@ -15,7 +25,7 @@ type SuggestionHistorySet = { suggestions: Suggestion[]; timestamp: number };
 const SUGGESTION_HISTORY_LIMIT = 10;
 
 export function App() {
-  const [view, setView] = useState<"meeting" | "knowledge">("meeting");
+  const [view, setView] = useState<"meeting" | "knowledge" | "skills">("meeting");
   const [connectionState, setConnectionState] = useState<ConnectionState>("disconnected");
   const [systemState, setSystemState] = useState<CaptureState>("not-capturing");
   const [microphoneState, setMicrophoneState] = useState<MicrophoneState>("not-capturing");
@@ -39,7 +49,13 @@ export function App() {
   const [microphoneError, setMicrophoneError] = useState<string | undefined>();
   const [isStartingSystem, setIsStartingSystem] = useState(false);
   const [isStartingMicrophone, setIsStartingMicrophone] = useState(false);
-  const meetingSessionIdRef = useRef(crypto.randomUUID());
+  const [skills, setSkills] = useState<SkillSummary[]>([]);
+  const [selectedSkillIds, setSelectedSkillIds] = useState<string[]>([]);
+  const [meetingSkillSnapshot, setMeetingSkillSnapshot] = useState<MeetingSkillSnapshot | null>(null);
+  const meetingSessionIdRef = useRef<string | null>(null);
+  const meetingSkillSnapshotRef = useRef<MeetingSkillSnapshot | null>(null);
+  const activeSourcesRef = useRef<Set<AudioSource>>(new Set());
+  const pendingSourcesRef = useRef<Set<AudioSource>>(new Set());
   const systemTransportRef = useRef<AudioTransport | null>(null);
   const microphoneTransportRef = useRef<AudioTransport | null>(null);
   const systemCaptureRef = useRef<PcmAudioCapture | null>(null);
@@ -47,6 +63,38 @@ export function App() {
   const activeSuggestionsRef = useRef<Suggestion[]>([]);
   const currentSuggestionGenerationRef = useRef<string | undefined>(undefined);
   const completedSuggestionGenerationRef = useRef<string | undefined>(undefined);
+
+  const releaseMeetingIfInactive = () => {
+    if (activeSourcesRef.current.size > 0 || pendingSourcesRef.current.size > 0) return;
+    meetingSessionIdRef.current = null;
+    meetingSkillSnapshotRef.current = null;
+    setMeetingSkillSnapshot(null);
+  };
+
+  const beginSource = (source: AudioSource): AudioStartOptions => {
+    pendingSourcesRef.current.add(source);
+    if (meetingSkillSnapshotRef.current === null) {
+      const snapshot = freezeMeetingSkills(selectedSkillIds, skills);
+      meetingSessionIdRef.current = crypto.randomUUID();
+      meetingSkillSnapshotRef.current = snapshot;
+      setMeetingSkillSnapshot(snapshot);
+    }
+    return {
+      meetingSessionId: meetingSessionIdRef.current!,
+      activeSkillIds: meetingSkillSnapshotRef.current.ids,
+    };
+  };
+
+  const markSourceActive = (source: AudioSource) => {
+    pendingSourcesRef.current.delete(source);
+    activeSourcesRef.current.add(source);
+  };
+
+  const finishSource = (source: AudioSource) => {
+    pendingSourcesRef.current.delete(source);
+    activeSourcesRef.current.delete(source);
+    releaseMeetingIfInactive();
+  };
 
   const handleSuggestionStarted = (generationId: string) => {
     currentSuggestionGenerationRef.current = generationId;
@@ -92,6 +140,7 @@ export function App() {
         systemCaptureRef.current?.stop(false);
         setSystemState("error");
         setSystemError(message);
+        finishSource("system");
       },
       onSpeechState: setSystemSpeaking,
       onTranscript: (entry) => setTranscriptEntries((entries) => [...entries, entry]),
@@ -101,7 +150,7 @@ export function App() {
       onSuggestionStarted: handleSuggestionStarted,
       onSuggestions: handleSuggestions,
       onSuggestionError: handleSuggestionError,
-    }, meetingSessionIdRef.current);
+    });
   }
   if (microphoneTransportRef.current === null) {
     microphoneTransportRef.current = new AudioTransport("microphone", {
@@ -111,6 +160,7 @@ export function App() {
         microphoneCaptureRef.current?.stop(false);
         setMicrophoneState("error");
         setMicrophoneError(message);
+        finishSource("microphone");
       },
       onSpeechState: setMicrophoneSpeaking,
       onTranscript: (entry) => setTranscriptEntries((entries) => [...entries, entry]),
@@ -120,7 +170,7 @@ export function App() {
       onSuggestionStarted: handleSuggestionStarted,
       onSuggestions: handleSuggestions,
       onSuggestionError: handleSuggestionError,
-    }, meetingSessionIdRef.current);
+    });
   }
   if (systemCaptureRef.current === null) {
     systemCaptureRef.current = new PcmAudioCapture(
@@ -129,6 +179,7 @@ export function App() {
         onLevel: setSystemLevel,
         onStopped: () => {
           systemTransportRef.current?.stop();
+          finishSource("system");
           setSystemState("not-capturing");
         },
       },
@@ -143,6 +194,7 @@ export function App() {
         onLevel: () => undefined,
         onStopped: () => {
           microphoneTransportRef.current?.stop();
+          finishSource("microphone");
           setMicrophoneState("not-capturing");
         },
       },
@@ -191,13 +243,16 @@ export function App() {
   const startSystemCapture = async () => {
     setSystemError(undefined);
     setIsStartingSystem(true);
+    const startOptions = beginSource("system");
     try {
-      await systemTransportRef.current?.start(backendWebSocketUrl());
+      await systemTransportRef.current?.start(backendWebSocketUrl(), startOptions);
       await systemCaptureRef.current?.start();
+      markSourceActive("system");
       setSystemState("capturing");
     } catch (error) {
       systemCaptureRef.current?.stop(false);
       systemTransportRef.current?.stop();
+      finishSource("system");
       setSystemState("error");
       setSystemError(errorMessage(error, "Unable to start system audio capture."));
     } finally {
@@ -208,6 +263,7 @@ export function App() {
   const stopSystemCapture = () => {
     systemCaptureRef.current?.stop();
     systemTransportRef.current?.stop();
+    finishSource("system");
     setSystemState("not-capturing");
     setSystemError(undefined);
   };
@@ -215,13 +271,16 @@ export function App() {
   const startMicrophoneCapture = async () => {
     setMicrophoneError(undefined);
     setIsStartingMicrophone(true);
+    const startOptions = beginSource("microphone");
     try {
-      await microphoneTransportRef.current?.start(backendWebSocketUrl());
+      await microphoneTransportRef.current?.start(backendWebSocketUrl(), startOptions);
       await microphoneCaptureRef.current?.start();
+      markSourceActive("microphone");
       setMicrophoneState("capturing");
     } catch (error) {
       microphoneCaptureRef.current?.stop(false);
       microphoneTransportRef.current?.stop();
+      finishSource("microphone");
       const permissionDenied = isPermissionDenied(error);
       setMicrophoneState(permissionDenied ? "permission-denied" : "error");
       setMicrophoneError(
@@ -237,9 +296,16 @@ export function App() {
   const stopMicrophoneCapture = () => {
     microphoneCaptureRef.current?.stop();
     microphoneTransportRef.current?.stop();
+    finishSource("microphone");
     setMicrophoneState("not-capturing");
     setMicrophoneError(undefined);
   };
+
+  useEffect(() => {
+    if (meetingSkillSnapshot === null) {
+      setSelectedSkillIds((ids) => pruneSelectedSkillIds(ids, skills));
+    }
+  }, [meetingSkillSnapshot, skills]);
 
   const isConnected = connectionState === "connected";
   const isSystemCapturing = systemState === "capturing";
@@ -250,8 +316,17 @@ export function App() {
       <nav className="app-nav" aria-label="Primary navigation">
         <button className={view === "meeting" ? "active" : ""} onClick={() => setView("meeting")} type="button">Meeting</button>
         <button className={view === "knowledge" ? "active" : ""} onClick={() => setView("knowledge")} type="button">Knowledge Base</button>
+        <button className={view === "skills" ? "active" : ""} onClick={() => setView("skills")} type="button">Skills</button>
       </nav>
-      {view === "knowledge" ? <KnowledgeBaseView /> : <section className="status-card" aria-live="polite">
+      {view === "knowledge" ? <KnowledgeBaseView /> : view === "skills" ? (
+        <SkillsView
+          meetingSkillSnapshot={meetingSkillSnapshot}
+          onSelectedSkillIdsChanged={setSelectedSkillIds}
+          onSkillsChanged={setSkills}
+          selectedSkillIds={selectedSkillIds}
+          skills={skills}
+        />
+      ) : <section className="status-card" aria-live="polite">
         <p className="eyebrow">Desktop foundation</p>
         <h1>Meeting Copilot</h1>
         <p className={isConnected ? "status connected" : "status disconnected"}>
@@ -270,7 +345,10 @@ export function App() {
         <section className="backend-audio suggestions-panel" aria-labelledby="suggestions-title">
           <div className="suggestions-heading">
             <h2 id="suggestions-title">Suggestions</h2>
-            <SuggestionActivity active={isSuggestionGenerating} />
+            <div className="suggestion-heading-status">
+              <ActiveSkillIndicator skills={meetingSkillSnapshot?.skills ?? []} />
+              <SuggestionActivity active={isSuggestionGenerating} />
+            </div>
           </div>
           {suggestionError && <p className="suggestion-error" role="status">{suggestionError}</p>}
           {suggestions.length === 0 ? (
@@ -348,6 +426,17 @@ export function App() {
         </section>
       </section>}
     </main>
+  );
+}
+
+function ActiveSkillIndicator({ skills }: { skills: readonly SkillSummary[] }) {
+  if (skills.length === 0) return null;
+  const names = skills.map((skill) => skill.name).join(", ");
+  const label = skills.length + " active Skill" + (skills.length === 1 ? "" : "s") + ": " + names;
+  return (
+    <span aria-label={label} className="active-skill-indicator" title={label}>
+      <span aria-hidden="true">S</span> {skills.length}
+    </span>
   );
 }
 

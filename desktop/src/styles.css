@@ -268,3 +268,84 @@ button:disabled {
     height: 0.55rem;
   }
 }
+
+.suggestion-heading-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.65rem;
+}
+
+.active-skill-indicator,
+.skill-count {
+  border: 1px solid #475569;
+  border-radius: 999px;
+  color: #bfdbfe;
+  font-size: 0.75rem;
+  font-weight: 700;
+  padding: 0.18rem 0.45rem;
+}
+
+.skills-section-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+}
+
+.skills-list {
+  margin: 0.75rem 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.skills-list li {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 1rem;
+  border-bottom: 1px solid #334155;
+  padding: 0.8rem 0;
+}
+
+.skill-selection {
+  display: flex;
+  min-width: 0;
+  gap: 0.65rem;
+  overflow-wrap: anywhere;
+}
+
+.skill-selection input {
+  flex: 0 0 auto;
+  margin-top: 0.25rem;
+}
+
+.skill-selection strong,
+.skill-selection small {
+  display: block;
+}
+
+.skill-selection small {
+  margin-top: 0.2rem;
+  color: #cbd5e1;
+}
+
+.file-label {
+  display: block;
+  margin-top: 0.75rem;
+}
+
+@media (max-width: 38rem) {
+  .app-shell {
+    align-items: start;
+    padding: 4.5rem 1rem 1rem;
+  }
+
+  .status-card,
+  .knowledge-base {
+    padding: 1.5rem;
+  }
+
+  .skills-list li {
+    flex-direction: column;
+  }
+}

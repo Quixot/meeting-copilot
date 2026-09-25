@@ -16,6 +16,11 @@ export type Suggestion = {
   evidence?: SuggestionEvidence[];
 };
 
+export type AudioStartOptions = {
+  meetingSessionId: string;
+  activeSkillIds: readonly string[];
+};
+
 export type AudioTransportCallbacks = {
   onLevel: (level: number) => void;
   onState: (state: "not-streaming" | "streaming" | "error") => void;
@@ -39,12 +44,12 @@ export class AudioTransport {
   private socket: WebSocket | undefined;
   private startTimeout: number | undefined;
 
-  constructor(source: AudioSource, callbacks: AudioTransportCallbacks, private readonly meetingSessionId: string) {
+  constructor(source: AudioSource, callbacks: AudioTransportCallbacks) {
     this.source = source;
     this.callbacks = callbacks;
   }
 
-  start(url: string): Promise<void> {
+  start(url: string, options: AudioStartOptions): Promise<void> {
     this.stop();
     return new Promise((resolve, reject) => {
       const socket = new WebSocket(url);
@@ -59,13 +64,31 @@ export class AudioTransport {
         this.callbacks.onError(message);
         reject(new Error(message));
       };
+      const failActiveStream = (message: string) => {
+        if (!startSettled) {
+          failStart(message);
+          socket.close();
+          return;
+        }
+        this.socket = undefined;
+        this.clearStartTimeout();
+        this.callbacks.onState("error");
+        this.callbacks.onError(message);
+        socket.close();
+      };
 
       socket.addEventListener("open", () => {
         if (socket !== this.socket) {
           socket.close();
           return;
         }
-        socket.send(JSON.stringify({ type: "audio.start", meeting_session_id: this.meetingSessionId, source: this.source, format: streamFormat }));
+        socket.send(JSON.stringify({
+          type: "audio.start",
+          meeting_session_id: options.meetingSessionId,
+          active_skill_ids: options.activeSkillIds,
+          source: this.source,
+          format: streamFormat,
+        }));
         this.startTimeout = window.setTimeout(() => {
           failStart("The backend did not confirm the audio stream in time.");
           socket.close();
@@ -81,7 +104,11 @@ export class AudioTransport {
         }
         if (!isRecord(message) || typeof message.type !== "string") return;
         if (message.type === "audio.error") {
-          failStart(typeof message.message === "string" ? message.message : "The backend rejected the audio stream.");
+          failActiveStream(
+            typeof message.message === "string"
+              ? message.message
+              : "The backend rejected the audio stream.",
+          );
           return;
         }
         if (message.type === "suggestion.started" && typeof message.generation_id === "string") {
