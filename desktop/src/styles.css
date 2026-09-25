@@ -142,3 +142,129 @@ button:disabled {
 .context-list li { border-bottom: 1px solid #334155; margin: 0.75rem 0; padding-bottom: 0.75rem; }
 .context-list p { color: #cbd5e1; margin: 0.5rem 0; }
 .context-list small { color: #94a3b8; }
+
+
+.suggestions-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  min-height: 1.5rem;
+}
+
+.suggestion-activity {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.16rem;
+  width: 1.25rem;
+  height: 1rem;
+  visibility: hidden;
+}
+
+.suggestion-activity.active {
+  visibility: visible;
+}
+
+.suggestion-activity span {
+  width: 0.16rem;
+  height: 0.3rem;
+  border-radius: 999px;
+  background: #93c5fd;
+  animation: suggestion-wave 720ms ease-in-out infinite alternate;
+}
+
+.suggestion-activity span:nth-child(2) {
+  animation-delay: 160ms;
+}
+
+.suggestion-activity span:nth-child(3) {
+  animation-delay: 320ms;
+}
+
+@keyframes suggestion-wave {
+  from { height: 0.25rem; opacity: 0.55; }
+  to { height: 0.9rem; opacity: 1; }
+}
+
+.suggestion-error {
+  margin: 0.6rem 0 0;
+  color: #fbbf24;
+  font-size: 0.875rem;
+}
+
+.suggestion-list,
+.suggestion-history-list {
+  margin: 0.75rem 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.suggestion-card {
+  overflow-wrap: anywhere;
+  border: 1px solid #334155;
+  border-radius: 0.5rem;
+  background: #111827;
+  margin: 0.65rem 0;
+  padding: 0.75rem;
+}
+
+.suggestion-card p {
+  margin: 0.5rem 0 0;
+  color: #dbe4f0;
+}
+
+.suggestion-kind {
+  display: inline-block;
+  border: 1px solid #475569;
+  border-radius: 999px;
+  color: #bfdbfe;
+  font-size: 0.67rem;
+  font-weight: 700;
+  letter-spacing: 0.05em;
+  padding: 0.16rem 0.42rem;
+  text-transform: uppercase;
+}
+
+.suggestion-contradiction .suggestion-kind,
+.suggestion-technical_risk .suggestion-kind {
+  border-color: #b45309;
+  color: #fcd34d;
+}
+
+.suggestion-evidence {
+  color: #94a3b8 !important;
+  font-size: 0.8rem;
+}
+
+.suggestion-history {
+  border-top: 1px solid #334155;
+  margin-top: 1rem;
+  padding-top: 0.75rem;
+}
+
+.history-toggle {
+  background: transparent;
+  color: #bfdbfe;
+  padding: 0.25rem 0;
+}
+
+.suggestion-history-list > li {
+  border-top: 1px solid #334155;
+  margin-top: 0.75rem;
+  padding-top: 0.75rem;
+}
+
+.suggestion-history-list time {
+  color: #94a3b8;
+  font-size: 0.8rem;
+}
+
+.history-cards {
+  margin-top: 0.4rem;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .suggestion-activity span {
+    animation: none;
+    height: 0.55rem;
+  }
+}

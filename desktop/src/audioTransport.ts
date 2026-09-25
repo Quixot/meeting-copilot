@@ -2,7 +2,19 @@ export type AudioSource = "system" | "microphone";
 
 export type TranscriptEntry = { source: AudioSource; text: string; language: string; transcriptionMs: number; };
 export type ContextResult = { document_id: string; filename: string; chunk_id: string; chunk_index: number; page_number: number | null; section: string | null; text: string; similarity: number; };
-export type Suggestion = { id: string; kind: string; text: string; evidence_chunk_ids: string[] };
+export type SuggestionEvidence = {
+  chunk_id: string;
+  filename: string;
+  section: string | null;
+  page_number: number | null;
+};
+export type Suggestion = {
+  id: string;
+  kind: string;
+  text: string;
+  evidence_chunk_ids: string[];
+  evidence?: SuggestionEvidence[];
+};
 
 export type AudioTransportCallbacks = {
   onLevel: (level: number) => void;
@@ -13,8 +25,9 @@ export type AudioTransportCallbacks = {
   onTranscriptionError: (message: string) => void;
   onContext: (results: ContextResult[]) => void;
   onContextError: (message: string) => void;
-  onSuggestions: (suggestions: Suggestion[]) => void;
-  onSuggestionError: (message: string) => void;
+  onSuggestionStarted: (generationId: string) => void;
+  onSuggestions: (generationId: string, suggestions: Suggestion[]) => void;
+  onSuggestionError: (generationId: string, message: string) => void;
 };
 
 const streamFormat = { sample_rate: 16_000, channels: 1, sample_format: "s16le" };
@@ -71,12 +84,23 @@ export class AudioTransport {
           failStart(typeof message.message === "string" ? message.message : "The backend rejected the audio stream.");
           return;
         }
-        if (message.type === "suggestion.updated" && Array.isArray(message.suggestions)) {
-          this.callbacks.onSuggestions(message.suggestions as Suggestion[]);
+        if (message.type === "suggestion.started" && typeof message.generation_id === "string") {
+          this.callbacks.onSuggestionStarted(message.generation_id);
           return;
         }
-        if (message.type === "suggestion.error") {
-          this.callbacks.onSuggestionError(typeof message.message === "string" ? message.message : "Suggestions are unavailable.");
+        if (
+          message.type === "suggestion.updated"
+          && typeof message.generation_id === "string"
+          && Array.isArray(message.suggestions)
+        ) {
+          this.callbacks.onSuggestions(message.generation_id, message.suggestions as Suggestion[]);
+          return;
+        }
+        if (message.type === "suggestion.error" && typeof message.generation_id === "string") {
+          this.callbacks.onSuggestionError(
+            message.generation_id,
+            typeof message.message === "string" ? message.message : "Suggestions are unavailable.",
+          );
           return;
         }
         if (message.type === "context.updated" && Array.isArray(message.results)) {

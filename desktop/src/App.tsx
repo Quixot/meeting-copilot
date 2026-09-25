@@ -10,6 +10,9 @@ type ConnectionState = "connected" | "disconnected";
 type CaptureState = "not-capturing" | "capturing" | "error";
 type MicrophoneState = "not-capturing" | "capturing" | "permission-denied" | "error";
 type TransportState = "not-streaming" | "streaming" | "error";
+type SuggestionHistorySet = { suggestions: Suggestion[]; timestamp: number };
+
+const SUGGESTION_HISTORY_LIMIT = 10;
 
 export function App() {
   const [view, setView] = useState<"meeting" | "knowledge">("meeting");
@@ -29,6 +32,9 @@ export function App() {
   const [contextError, setContextError] = useState<string | undefined>();
   const [suggestions, setSuggestions] = useState<Suggestion[]>([]);
   const [suggestionError, setSuggestionError] = useState<string | undefined>();
+  const [isSuggestionGenerating, setIsSuggestionGenerating] = useState(false);
+  const [suggestionHistory, setSuggestionHistory] = useState<SuggestionHistorySet[]>([]);
+  const [isSuggestionHistoryExpanded, setIsSuggestionHistoryExpanded] = useState(false);
   const [systemError, setSystemError] = useState<string | undefined>();
   const [microphoneError, setMicrophoneError] = useState<string | undefined>();
   const [isStartingSystem, setIsStartingSystem] = useState(false);
@@ -38,6 +44,45 @@ export function App() {
   const microphoneTransportRef = useRef<AudioTransport | null>(null);
   const systemCaptureRef = useRef<PcmAudioCapture | null>(null);
   const microphoneCaptureRef = useRef<PcmAudioCapture | null>(null);
+  const activeSuggestionsRef = useRef<Suggestion[]>([]);
+  const currentSuggestionGenerationRef = useRef<string | undefined>(undefined);
+  const completedSuggestionGenerationRef = useRef<string | undefined>(undefined);
+
+  const handleSuggestionStarted = (generationId: string) => {
+    currentSuggestionGenerationRef.current = generationId;
+    completedSuggestionGenerationRef.current = undefined;
+    setIsSuggestionGenerating(true);
+  };
+
+  const handleSuggestions = (generationId: string, nextSuggestions: Suggestion[]) => {
+    if (
+      generationId !== currentSuggestionGenerationRef.current
+      || completedSuggestionGenerationRef.current === generationId
+    ) {
+      return;
+    }
+
+    const previousSuggestions = activeSuggestionsRef.current;
+    if (previousSuggestions.length > 0) {
+      setSuggestionHistory((history) => [
+        { suggestions: previousSuggestions, timestamp: Date.now() },
+        ...history,
+      ].slice(0, SUGGESTION_HISTORY_LIMIT));
+    }
+    activeSuggestionsRef.current = nextSuggestions;
+    completedSuggestionGenerationRef.current = generationId;
+    setSuggestions(nextSuggestions);
+    setSuggestionError(undefined);
+    setIsSuggestionGenerating(false);
+  };
+
+  const handleSuggestionError = (generationId: string, _message: string) => {
+    if (generationId !== currentSuggestionGenerationRef.current) return;
+
+    completedSuggestionGenerationRef.current = generationId;
+    setSuggestionError("Suggestions temporarily unavailable.");
+    setIsSuggestionGenerating(false);
+  };
 
   if (systemTransportRef.current === null) {
     systemTransportRef.current = new AudioTransport("system", {
@@ -51,14 +96,11 @@ export function App() {
       onSpeechState: setSystemSpeaking,
       onTranscript: (entry) => setTranscriptEntries((entries) => [...entries, entry]),
       onTranscriptionError: setTranscriptionError,
-      onContext: (results) => {
-        console.info(`[App] context.updated received results=`);
-        setContextResults(results);
-        console.info(`[App] Relevant Context state set results=`);
-      },
+      onContext: setContextResults,
       onContextError: setContextError,
-      onSuggestions: setSuggestions,
-      onSuggestionError: setSuggestionError,
+      onSuggestionStarted: handleSuggestionStarted,
+      onSuggestions: handleSuggestions,
+      onSuggestionError: handleSuggestionError,
     }, meetingSessionIdRef.current);
   }
   if (microphoneTransportRef.current === null) {
@@ -73,14 +115,11 @@ export function App() {
       onSpeechState: setMicrophoneSpeaking,
       onTranscript: (entry) => setTranscriptEntries((entries) => [...entries, entry]),
       onTranscriptionError: setTranscriptionError,
-      onContext: (results) => {
-        console.info(`[App] context.updated received results=`);
-        setContextResults(results);
-        console.info(`[App] Relevant Context state set results=`);
-      },
+      onContext: setContextResults,
       onContextError: setContextError,
-      onSuggestions: setSuggestions,
-      onSuggestionError: setSuggestionError,
+      onSuggestionStarted: handleSuggestionStarted,
+      onSuggestions: handleSuggestions,
+      onSuggestionError: handleSuggestionError,
     }, meetingSessionIdRef.current);
   }
   if (systemCaptureRef.current === null) {
@@ -228,7 +267,46 @@ export function App() {
             </ol>
           )}
         </section>
-        <section className="backend-audio" aria-labelledby="suggestions-title"><h2 id="suggestions-title">Suggestions</h2>{suggestionError ? <p className="capture-error">{suggestionError}</p> : suggestions.length === 0 ? <p className="capture-status">No suggestions yet</p> : <ol className="context-list">{suggestions.map((suggestion) => <li key={suggestion.id}><strong>{suggestion.kind.replaceAll("_", " ")}</strong><p>{suggestion.text}</p></li>)}</ol>}</section>
+        <section className="backend-audio suggestions-panel" aria-labelledby="suggestions-title">
+          <div className="suggestions-heading">
+            <h2 id="suggestions-title">Suggestions</h2>
+            <SuggestionActivity active={isSuggestionGenerating} />
+          </div>
+          {suggestionError && <p className="suggestion-error" role="status">{suggestionError}</p>}
+          {suggestions.length === 0 ? (
+            <p className="capture-status">No suggestion for this moment.</p>
+          ) : (
+            <ol className="suggestion-list">
+              {suggestions.map((suggestion) => <SuggestionCard key={suggestion.id} suggestion={suggestion} />)}
+            </ol>
+          )}
+          {suggestionHistory.length > 0 && (
+            <div className="suggestion-history">
+              <button
+                aria-expanded={isSuggestionHistoryExpanded}
+                className="history-toggle"
+                onClick={() => setIsSuggestionHistoryExpanded((expanded) => !expanded)}
+                type="button"
+              >
+                History ({suggestionHistory.length}) {isSuggestionHistoryExpanded ? "▴" : "▾"}
+              </button>
+              {isSuggestionHistoryExpanded && (
+                <ol className="suggestion-history-list">
+                  {suggestionHistory.map((entry) => (
+                    <li key={`${entry.timestamp}-${entry.suggestions[0]?.id ?? "empty"}`}>
+                      <time dateTime={new Date(entry.timestamp).toISOString()}>
+                        {new Date(entry.timestamp).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}
+                      </time>
+                      <ol className="suggestion-list history-cards">
+                        {entry.suggestions.map((suggestion) => <SuggestionCard key={suggestion.id} suggestion={suggestion} />)}
+                      </ol>
+                    </li>
+                  ))}
+                </ol>
+              )}
+            </div>
+          )}
+        </section>
         <section className="backend-audio" aria-labelledby="relevant-context-title">
           <h2 id="relevant-context-title">Relevant Context</h2>
           {contextError ? <p className="capture-error">{contextError}</p> : contextResults.length === 0 ? <p className="capture-status">No relevant context yet</p> : <ol className="context-list">{contextResults.map((result) => <li key={result.chunk_id}><strong>{result.filename}</strong>{result.section && <span> · {result.section}</span>}{result.page_number && <span> · Page {result.page_number}</span>}<p>{result.text}</p><small>{result.similarity.toFixed(2)}</small></li>)}</ol>}
@@ -271,6 +349,43 @@ export function App() {
       </section>}
     </main>
   );
+}
+
+function SuggestionActivity({ active }: { active: boolean }) {
+  return (
+    <span
+      aria-label={active ? "Generating suggestions" : undefined}
+      className={active ? "suggestion-activity active" : "suggestion-activity"}
+      role={active ? "status" : undefined}
+      title={active ? "Generating suggestions" : undefined}
+    >
+      <span aria-hidden="true" />
+      <span aria-hidden="true" />
+      <span aria-hidden="true" />
+    </span>
+  );
+}
+
+function SuggestionCard({ suggestion }: { suggestion: Suggestion }) {
+  return (
+    <li className={`suggestion-card suggestion-${suggestion.kind}`}>
+      <span className="suggestion-kind">{suggestion.kind.replaceAll("_", " ")}</span>
+      <p>{suggestion.text}</p>
+      {suggestion.evidence && suggestion.evidence.length > 0 && (
+        <p className="suggestion-evidence">
+          Based on: {suggestion.evidence.length === 1
+            ? formatEvidence(suggestion.evidence[0])
+            : `${suggestion.evidence.length} sources`}
+        </p>
+      )}
+    </li>
+  );
+}
+
+function formatEvidence(evidence: NonNullable<Suggestion["evidence"]>[number]) {
+  const details = [evidence.filename, evidence.section, evidence.page_number ? `Page ${evidence.page_number}` : undefined]
+    .filter((value): value is string => Boolean(value));
+  return details.join(" · ");
 }
 
 function CaptureStatus({ state }: { state: CaptureState }) {
