@@ -25,6 +25,7 @@ dependencies = [
 [project.scripts]
 meeting-copilot-eval = "meeting_copilot_backend.suggestion_eval:main"
 meeting-copilot-models = "meeting_copilot_backend.models_cli:main"
+meeting-copilot-stt-benchmark = "meeting_copilot_backend.stt_benchmark:main"
 
 [dependency-groups]
 dev = [

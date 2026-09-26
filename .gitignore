@@ -24,3 +24,21 @@ Thumbs.db
 
 # Local Knowledge Base data
 data/
+
+
+# Local STT benchmark corpus recordings and generated reports
+backend/data/stt_benchmark/audio/
+backend/data/stt_benchmark/results/
+backend/data/stt_benchmark/manifest.jsonl
+
+# Keep only the synthetic benchmark manifest under version control.
+!backend/data/
+backend/data/*
+!backend/data/stt_benchmark/
+backend/data/stt_benchmark/*
+!backend/data/stt_benchmark/manifest.example.jsonl
+
+# Local STT benchmark corpus and generated reports
+/backend/data/stt_benchmark/audio/
+/backend/data/stt_benchmark/manifest.jsonl
+/backend/data/stt_benchmark/results/

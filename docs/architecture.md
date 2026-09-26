@@ -54,3 +54,12 @@ The backend separates a raw transcript from a reasoning transcript. Every comple
 The gate is local, cheap, and provider-independent: it does not use a database, embeddings, an LLM, or frontend state. Accepted text can still be declined later by the narrower retrieval query-worthiness rules. Rejected text is not retained in either reasoning history, so it cannot trigger retrieval or suggestion generation or contaminate a later meaningful turn.
 
 The backend records faster-whisper segment diagnostics (maximum no_speech_prob and duration-weighted avg_logprob and compression_ratio) for diagnostics only. They are not filtering thresholds in this version. Future work can benchmark Whisper/VAD quality using those observations before changing STT configuration.
+
+
+## STT benchmark harness
+
+Milestone 11A adds a local, reproducible benchmark harness; it does not select, install, or change an STT model. The harness creates an isolated FasterWhisperBackend using explicit settings that default to the production base.en, CPU, INT8, English, beam-size-one configuration. It reuses the production wrapper's WAV-to-PCM segment inference, transcript parsing, and faster-whisper diagnostic aggregation without touching the live meeting singleton.
+
+A local corpus uses JSONL entries in backend/data/stt_benchmark/manifest.jsonl and mono 16 kHz 16-bit PCM WAV files under audio/. The committed manifest.example.jsonl contains synthetic metadata only. Audio, the real manifest, and generated reports are ignored because recordings and report hypotheses may be sensitive.
+
+The benchmark records WER/CER for expected-speech samples, lightweight normalized technical-term recall, non-trivial silence/noise hallucinations, TranscriptQualityGate confusion metrics, and per-sample plus aggregate real-time factors. Model construction is timed once per benchmark process; first transcription and subsequent samples are warm-process timings, not repeated cold-start measurements.

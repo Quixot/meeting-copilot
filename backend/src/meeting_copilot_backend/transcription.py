@@ -18,6 +18,11 @@ class TranscriptionConfig:
 
     model_name: str = "base.en"
     language: str | None = "en"
+    device: str = "cpu"
+    compute_type: str = "int8"
+    beam_size: int = 1
+    vad_filter: bool = False
+    condition_on_previous_text: bool = False
 
 
 @dataclass(frozen=True)
@@ -59,19 +64,27 @@ class FasterWhisperBackend:
         self._config = config
         self._model: object | None = None
 
-    def transcribe(self, segment: CompletedSpeechSegment) -> BackendTranscription:
+    def load(self) -> None:
+        """Construct the configured model once; useful for isolated benchmark timing."""
         if self._model is None:
             from faster_whisper import WhisperModel
 
-            self._model = WhisperModel(self._config.model_name, device="cpu", compute_type="int8")
+            self._model = WhisperModel(
+                self._config.model_name,
+                device=self._config.device,
+                compute_type=self._config.compute_type,
+            )
+
+    def transcribe(self, segment: CompletedSpeechSegment) -> BackendTranscription:
+        self.load()
         audio = numpy.frombuffer(b"".join(segment.frames), dtype=numpy.int16).astype(numpy.float32)
         audio /= 32_768.0
         segments, info = self._model.transcribe(
             audio,
-            beam_size=1,
+            beam_size=self._config.beam_size,
             language=self._config.language,
-            vad_filter=False,
-            condition_on_previous_text=False,
+            vad_filter=self._config.vad_filter,
+            condition_on_previous_text=self._config.condition_on_previous_text,
         )
         completed_segments = list(segments)
         text = " ".join(item.text.strip() for item in completed_segments).strip()

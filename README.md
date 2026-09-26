@@ -136,3 +136,22 @@ Select at most three Skills before a meeting starts. Their instructions are snap
 Live Transcript shows the raw text produced by speech-to-text. Before text reaches meeting retrieval or local suggestion generation, the backend applies a small deterministic Transcript Quality Gate. It conservatively keeps clearly empty, filler-only, and pathologically repetitive transcripts out of reasoning history while leaving the raw UI transcript intact.
 
 The gate does not use an LLM, embeddings, or a database. Faster-whisper diagnostic values are logged for later measurement but are not hard rejection thresholds yet. A later STT-quality milestone can evaluate Whisper/VAD changes using that evidence.
+
+
+## Local STT benchmark
+
+Milestone 11A provides reproducible benchmark infrastructure for the current STT path. It does not download, install, or select a new Whisper model.
+
+Keep real recordings local under backend/data/stt_benchmark/audio/ and create backend/data/stt_benchmark/manifest.jsonl from the committed manifest.example.jsonl. Use mono, 16 kHz, 16-bit PCM WAV files. Aim for a representative 30-50 samples across clean microphone audio, technical phrases, short utterances, system audio, filler, silence/noise, and known hallucination-triggering conditions. Voice recordings and generated JSON reports can contain sensitive meeting content and are ignored by Git; use recordings only with deliberate consent.
+
+Validate a local corpus without loading Whisper:
+
+```bash
+cd backend
+uv run meeting-copilot-stt-benchmark run \
+  --manifest data/stt_benchmark/manifest.jsonl \
+  --output data/stt_benchmark/results/base-en-cpu-int8.json \
+  --dry-run
+```
+
+When ready to capture the current baseline manually, run the same command without --dry-run. The report records explicit model/decoding settings, raw and normalized hypotheses, WER/CER for speech, technical-term recall, silence/noise hallucinations, TranscriptQualityGate metrics, and timing/RTF. It refuses to overwrite an existing result unless --overwrite is supplied.
