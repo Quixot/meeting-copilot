@@ -141,6 +141,21 @@ def render_request(request: SuggestionRequest, knowledge: str) -> str:
     if request.recent_suggestions:
         recent = "\n".join(item.text for item in request.recent_suggestions)
         sections.append(f"RECENT SUGGESTIONS\n{recent}")
+    if request.active_skills:
+        skills = "\n\n".join(
+            "\n".join(
+                part
+                for part in (
+                    f"[Skill: {skill.name}]",
+                    f"Description: {skill.description}" if skill.description else None,
+                    f"Version: {skill.version}" if skill.version else None,
+                    skill.instructions,
+                )
+                if part is not None
+            )
+            for skill in request.active_skills
+        )
+        sections.append(f"ACTIVE SKILLS\n{skills}")
     return "\n\n".join(sections)
 
 

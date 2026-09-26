@@ -1,3 +1,5 @@
+import asyncio
+
 import pytest
 
 from meeting_copilot_backend.suggestion_deduplication import (
@@ -12,6 +14,7 @@ from meeting_copilot_backend.suggestions import (
     SuggestionCoordinator,
     SuggestionRequest,
     SuggestionResponse,
+    suggestion_transport_payloads,
 )
 
 ACTION_TEXT = "Alex will update project.md before tomorrow's review."
@@ -131,9 +134,10 @@ async def test_coordinator_passes_recent_suggestions_and_suppresses_echo() -> No
     assert coordinator._task is not None
     await coordinator._task
 
+    updated_events = [event for event in events if event["type"] == "suggestion.updated"]
     assert generator.requests[1].recent_suggestions == [action]
-    assert events[0]["suggestions"] == [action.model_dump(mode="json")]
-    assert events[1]["suggestions"] == []
+    assert updated_events[0]["suggestions"] == [action.model_dump(mode="json")]
+    assert updated_events[1]["suggestions"] == []
     assert list(coordinator._recent_suggestions) == [action]
 
 
@@ -165,3 +169,146 @@ def test_postprocess_handles_empty_and_all_suppressed_inputs() -> None:
         )
         == []
     )
+
+
+@pytest.mark.anyio
+async def test_coordinator_emits_started_before_matching_updated() -> None:
+    generator = SequenceGenerator(
+        [SuggestionResponse(suggestions=[Suggestion(kind="question", text="Clarify ownership.")])]
+    )
+    events: list[dict[str, object]] = []
+
+    async def emit(event: dict[str, object]) -> None:
+        events.append(event)
+
+    coordinator = SuggestionCoordinator(generator, emit, SuggestionConfig(debounce_seconds=0))
+    coordinator.add_utterance("microphone", "Please clarify the current ownership decision.")
+    coordinator.context_updated([])
+    assert coordinator._task is not None
+    await coordinator._task
+
+    assert [event["type"] for event in events] == ["suggestion.started", "suggestion.updated"]
+    assert events[0]["generation_id"] == events[1]["generation_id"]
+
+
+@pytest.mark.anyio
+async def test_coordinator_emits_empty_success_with_matching_generation_id() -> None:
+    generator = SequenceGenerator([SuggestionResponse()])
+    events: list[dict[str, object]] = []
+
+    async def emit(event: dict[str, object]) -> None:
+        events.append(event)
+
+    coordinator = SuggestionCoordinator(generator, emit, SuggestionConfig(debounce_seconds=0))
+    coordinator.add_utterance("system", "We need to decide the next implementation step.")
+    coordinator.context_updated([])
+    assert coordinator._task is not None
+    await coordinator._task
+
+    assert events[-1] == {
+        "type": "suggestion.updated",
+        "generation_id": events[0]["generation_id"],
+        "suggestions": [],
+    }
+
+
+@pytest.mark.anyio
+async def test_coordinator_error_has_matching_generation_id() -> None:
+    class FailingGenerator:
+        async def generate(self, _request: SuggestionRequest) -> SuggestionResponse:
+            raise RuntimeError("provider unavailable")
+
+    events: list[dict[str, object]] = []
+
+    async def emit(event: dict[str, object]) -> None:
+        events.append(event)
+
+    coordinator = SuggestionCoordinator(
+        FailingGenerator(), emit, SuggestionConfig(debounce_seconds=0)
+    )
+    coordinator.add_utterance("system", "We need to decide the next implementation step.")
+    coordinator.context_updated([])
+    assert coordinator._task is not None
+    await coordinator._task
+
+    assert [event["type"] for event in events] == ["suggestion.started", "suggestion.error"]
+    assert events[0]["generation_id"] == events[1]["generation_id"]
+
+
+@pytest.mark.anyio
+async def test_stale_generation_cannot_emit_a_terminal_event() -> None:
+    class CancellationResistantGenerator:
+        def __init__(self) -> None:
+            self.first_started = asyncio.Event()
+            self.release_first = asyncio.Event()
+            self.calls = 0
+
+        async def generate(self, _request: SuggestionRequest) -> SuggestionResponse:
+            self.calls += 1
+            if self.calls == 1:
+                self.first_started.set()
+                try:
+                    await self.release_first.wait()
+                except asyncio.CancelledError:
+                    await self.release_first.wait()
+                return SuggestionResponse(
+                    suggestions=[Suggestion(kind="question", text="Old generation.")]
+                )
+            return SuggestionResponse(
+                suggestions=[Suggestion(kind="question", text="New generation.")]
+            )
+
+    generator = CancellationResistantGenerator()
+    events: list[dict[str, object]] = []
+
+    async def emit(event: dict[str, object]) -> None:
+        events.append(event)
+
+    coordinator = SuggestionCoordinator(generator, emit, SuggestionConfig(debounce_seconds=0))
+    coordinator.add_utterance("system", "First meaningful meeting discussion.")
+    coordinator.context_updated([])
+    assert coordinator._task is not None
+    first_task = coordinator._task
+    await asyncio.wait_for(generator.first_started.wait(), timeout=1)
+
+    coordinator.context_updated([])
+    assert coordinator._task is not None
+    await coordinator._task
+    generator.release_first.set()
+    await first_task
+
+    assert [event["type"] for event in events] == [
+        "suggestion.started",
+        "suggestion.started",
+        "suggestion.updated",
+    ]
+    assert events[-1]["suggestions"][0]["text"] == "New generation."
+
+
+def test_transport_payloads_attach_captured_provenance_without_unknown_ids() -> None:
+    suggestion = Suggestion(
+        kind="technical_risk",
+        text="The split can cause partial updates.",
+        evidence_chunk_ids=["known", "unknown"],
+    )
+
+    payloads = suggestion_transport_payloads(
+        [suggestion],
+        [
+            {
+                "chunk_id": "known",
+                "filename": "architecture.md",
+                "section": "Transaction boundaries",
+                "page_number": None,
+            }
+        ],
+    )
+
+    assert payloads[0]["evidence"] == [
+        {
+            "chunk_id": "known",
+            "filename": "architecture.md",
+            "section": "Transaction boundaries",
+            "page_number": None,
+        }
+    ]

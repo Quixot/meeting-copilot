@@ -24,13 +24,26 @@ The repository remains at `C:\dev\meeting-copilot` and is accessed from WSL2 at 
 
 ## Run the backend in WSL2
 
-From the repository root in WSL2:
+Keep the repository on `/mnt/c/dev/meeting-copilot`, but keep the backend virtual environment on the native WSL/Linux filesystem. This avoids the large WSL filesystem cost of importing Python packages from `/mnt/c`.
+
+From the repository root in WSL2, create or update the native environment:
 
 ```bash
 cd backend
-uv sync --python 3.13 --group dev
+pyenv shell 3.13.9
+UV_PROJECT_ENVIRONMENT="$HOME/.venvs/meeting-copilot-backend" \
+  uv sync --frozen --python "$(pyenv which python)"
+```
+
+Set the same environment location for backend commands in each shell:
+
+```bash
+export UV_PROJECT_ENVIRONMENT="$HOME/.venvs/meeting-copilot-backend"
+uv run python -c "import sys; print(sys.version); print(sys.executable)"
 uv run uvicorn meeting_copilot_backend.main:app --app-dir src --reload --host 0.0.0.0 --port 8765
 ```
+
+This does not delete or modify an existing project-local `.venv`; it simply directs new `uv` operations to the native WSL filesystem.
 
 Check the HTTP service at `http://127.0.0.1:8765/health`. The WebSocket endpoint is `ws://127.0.0.1:8765/ws`.
 
@@ -67,6 +80,40 @@ uv run pytest
 uv run ruff check .
 ```
 
+## Local embedding model setup
+
+Knowledge Base embeddings use `BAAI/bge-small-en-v1.5`. By default the backend resolves this model by ID on first use. To make normal backend operation independent of Hugging Face/network access, download a self-contained local copy once from WSL2:
+
+```bash
+cd backend
+uv run meeting-copilot-models download \
+  --destination ~/.meeting-copilot/models/bge-small-en-v1.5
+```
+
+For local desktop development, start the backend with the local model only and optional background warmup enabled:
+
+```bash
+export EMBEDDING_MODEL_PATH=~/.meeting-copilot/models/bge-small-en-v1.5
+export EMBEDDING_MODEL_LOCAL_ONLY=true
+export EMBEDDING_WARMUP_ON_STARTUP=true
+uv run uvicorn meeting_copilot_backend.main:app --app-dir src --reload --host 0.0.0.0 --port 8765
+```
+
+Warmup is disabled by default. When enabled, FastAPI begins serving immediately while the existing embedding singleton loads in a background task; the first Knowledge Base request reuses it. A warmup failure is logged but does not stop the backend.
+
+The model download runs separately from PostgreSQL, FastAPI, and Electron. Model weights are local runtime data and are not committed to Git.
+
+To identify a slow fresh local load without relying on backend logging, run this
+from `backend/`. The command uses the supplied local filesystem path directly
+and never resolves a Hugging Face model ID:
+
+```bash
+HF_HUB_OFFLINE=1 uv run meeting-copilot-models diagnose \
+  --model-path ~/.meeting-copilot/models/bge-small-en-v1.5
+```
+
+It reports import, construction, and first/second-encode timings separately.
+
 ## Desktop checks on Windows
 
 ```powershell
@@ -76,3 +123,16 @@ npm run build
 ```
 
 From WSL2, run those commands with `powershell.exe` or `cmd.exe` so that Windows Node.js and npm are used.
+
+## Skills
+
+Knowledge Base documents are factual retrieval sources. Skills are reusable Markdown behavioral guidance for suggestions; they are never embedded, chunked, or searched. Upload `.md` files through `/api/skills` using optional YAML front matter (`name`, `description`, and `version`); without front matter the filename stem becomes the name.
+
+Select at most three Skills before a meeting starts. Their instructions are snapshotted once for the shared microphone/system meeting session, so deleting a reusable Skill later does not alter a running meeting. Live Skill switching is intentionally deferred. Skills are lower-priority guidance and cannot override application grounding, schema, silence, or output-validation rules. See `examples/skills/` for concise examples.
+
+
+## Transcript quality boundary
+
+Live Transcript shows the raw text produced by speech-to-text. Before text reaches meeting retrieval or local suggestion generation, the backend applies a small deterministic Transcript Quality Gate. It conservatively keeps clearly empty, filler-only, and pathologically repetitive transcripts out of reasoning history while leaving the raw UI transcript intact.
+
+The gate does not use an LLM, embeddings, or a database. Faster-whisper diagnostic values are logged for later measurement but are not hard rejection thresholds yet. A later STT-quality milestone can evaluate Whisper/VAD changes using that evidence.

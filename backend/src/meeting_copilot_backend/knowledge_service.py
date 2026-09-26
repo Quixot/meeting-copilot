@@ -3,7 +3,7 @@ import io
 import uuid
 from pathlib import Path
 
-import fitz
+import pymupdf
 from docx import Document as Docx
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
@@ -112,7 +112,7 @@ class DocumentIngestionService:
     def _extract(self, filename: str, data: bytes) -> list[ExtractedUnit]:
         suffix = Path(filename).suffix.lower()
         if suffix == ".pdf":
-            pdf = fitz.open(stream=data, filetype="pdf")
+            pdf = pymupdf.open(stream=data, filetype="pdf")
             return [
                 ExtractedUnit(page.get_text(), page_number=index + 1)
                 for index, page in enumerate(pdf)

@@ -47,7 +47,10 @@ async def test_meaningful_context_is_bounded_and_emitted() -> None:
 
 
 @pytest.mark.anyio
-@pytest.mark.parametrize("text", ["yes", "okay", "right", "thanks", "yeah", "yep", "one two three"])
+@pytest.mark.parametrize(
+    "text",
+    ["yes", "okay", "ok", "right", "thanks", "thank you", "yeah", "yep", "one two three"],
+)
 async def test_acknowledgements_and_short_context_do_not_search(text: str) -> None:
     called = False
 

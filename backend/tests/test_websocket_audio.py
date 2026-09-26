@@ -1,5 +1,7 @@
 import struct
+from uuid import uuid4
 
+import pytest
 from fastapi.testclient import TestClient
 
 from meeting_copilot_backend.main import app
@@ -52,3 +54,104 @@ def test_system_and_microphone_streams_keep_independent_levels() -> None:
     assert microphone_level["type"] == "audio.level"
     assert microphone_level["source"] == "microphone"
     assert microphone_level["level"] > 0
+
+
+@pytest.mark.parametrize("skill_count", [0, 1, 3])
+def test_audio_start_resolves_valid_active_skill_ids_once(
+    monkeypatch: pytest.MonkeyPatch, skill_count: int
+) -> None:
+    from meeting_copilot_backend import main
+    from meeting_copilot_backend.skills import ActiveSkill
+
+    selected = [str(uuid4()) for _ in range(skill_count)]
+    calls: list[list[str]] = []
+
+    async def resolve(ids: list[str], _session: object) -> tuple[ActiveSkill, ...]:
+        calls.append(ids)
+        return tuple(
+            ActiveSkill(
+                id=item,
+                name=f"Skill {index}",
+                description=None,
+                version=None,
+                instructions="Use this as lower-priority guidance.",
+            )
+            for index, item in enumerate(ids)
+        )
+
+    monkeypatch.setattr(main, "resolve_skills", resolve)
+    client = TestClient(main.app)
+
+    with client.websocket_connect("/ws") as websocket:
+        websocket.send_json(
+            {
+                "type": "audio.start",
+                "meeting_session_id": str(uuid4()),
+                "source": "microphone",
+                "format": AUDIO_FORMAT,
+                "active_skill_ids": selected,
+            }
+        )
+        assert websocket.receive_json()["status"] == "streaming"
+
+    assert calls == [selected]
+
+
+@pytest.mark.parametrize(
+    ("active_skill_ids", "message"),
+    [
+        ([str(uuid4()) for _ in range(4)], "At most 3"),
+        ([str(uuid4())] * 2, "duplicates"),
+        (["not-a-uuid"], "valid UUID"),
+    ],
+)
+def test_audio_start_rejects_invalid_active_skill_ids(
+    active_skill_ids: list[str], message: str
+) -> None:
+    client = TestClient(app)
+
+    with client.websocket_connect("/ws") as websocket:
+        websocket.send_json(
+            {
+                "type": "audio.start",
+                "meeting_session_id": str(uuid4()),
+                "source": "microphone",
+                "format": AUDIO_FORMAT,
+                "active_skill_ids": active_skill_ids,
+            }
+        )
+        error = websocket.receive_json()
+
+    assert error["type"] == "audio.error"
+    assert message.casefold() in error["message"].casefold()
+
+
+def test_audio_start_reports_unknown_active_skill_without_starting_a_session(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from meeting_copilot_backend import main
+
+    async def resolve(_ids: list[str], _session: object):
+        raise ValueError("One or more active Skills no longer exist.")
+
+    monkeypatch.setattr(main, "resolve_skills", resolve)
+    client = TestClient(main.app)
+
+    session_id = str(uuid4())
+    with client.websocket_connect("/ws") as websocket:
+        websocket.send_json(
+            {
+                "type": "audio.start",
+                "meeting_session_id": session_id,
+                "source": "microphone",
+                "format": AUDIO_FORMAT,
+                "active_skill_ids": [str(uuid4())],
+            }
+        )
+        error = websocket.receive_json()
+
+    assert error == {
+        "type": "audio.error",
+        "message": "One or more active Skills no longer exist.",
+    }
+    assert session_id not in main.meeting_sessions._sessions

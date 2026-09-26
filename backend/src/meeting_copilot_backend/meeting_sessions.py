@@ -2,12 +2,15 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
 from dataclasses import dataclass, field
 from typing import Awaitable, Callable
+from uuid import UUID
 
 from meeting_copilot_backend.context_retrieval import MeetingContextRetriever
 from meeting_copilot_backend.retrieval import RetrievalService
+from meeting_copilot_backend.skills import MAX_ACTIVE_SKILLS, ActiveSkill
 from meeting_copilot_backend.suggestion_provider import create_suggestion_generator
 from meeting_copilot_backend.suggestions import SuggestionCoordinator
 
@@ -20,31 +23,74 @@ class MeetingSessionState:
     retriever: MeetingContextRetriever
     suggestions: SuggestionCoordinator
     connections: dict[int, tuple[str, Emitter]] = field(default_factory=dict)
+    active_skills: tuple[ActiveSkill, ...] = ()
+    active_skill_ids: tuple[str, ...] = ()
 
 
 class MeetingSessionRegistry:
     def __init__(self, retrieval: RetrievalService) -> None:
         self._retrieval = retrieval
         self._sessions: dict[str, MeetingSessionState] = {}
+        self._activation_lock = asyncio.Lock()
 
     def activate(
         self, session_id: str, source: str, connection: object, emit: Emitter
     ) -> MeetingContextRetriever:
         state = self._sessions.get(session_id)
         if state is None:
-            state = MeetingSessionState(
-                MeetingContextRetriever(
-                    self._retrieval, lambda event: self._emit(session_id, event)
-                ),
-                SuggestionCoordinator(
-                    create_suggestion_generator(), lambda event: self._emit(session_id, event)
-                ),
-            )
-            self._sessions[session_id] = state
-            logger.debug("Created meeting session %s", session_id)
+            state = self._create_state(session_id, (), ())
         state.connections[id(connection)] = (source, emit)
         logger.debug("Attached %s to %s (%s active)", source, session_id, len(state.connections))
         return state.retriever
+
+    async def activate_with_skills(
+        self,
+        session_id: str,
+        source: str,
+        connection: object,
+        emit: Emitter,
+        active_skill_ids: list[str],
+        resolve_skills: Callable[[list[str]], Awaitable[tuple[ActiveSkill, ...]]],
+    ) -> MeetingContextRetriever:
+        if len(active_skill_ids) > MAX_ACTIVE_SKILLS:
+            raise ValueError("At most 3 active Skills are allowed.")
+        try:
+            normalized = tuple(str(UUID(item)) for item in active_skill_ids)
+        except ValueError as error:
+            raise ValueError("Active Skill IDs must be valid UUIDs.") from error
+        if len(set(normalized)) != len(normalized):
+            raise ValueError("Active Skill IDs must not contain duplicates.")
+        async with self._activation_lock:
+            state = self._sessions.get(session_id)
+            if state is None:
+                snapshots = await resolve_skills(list(normalized))
+                state = self._create_state(session_id, normalized, snapshots)
+            elif state.active_skill_ids != normalized:
+                raise ValueError("This meeting already started with a different Skill selection.")
+            state.connections[id(connection)] = (source, emit)
+            return state.retriever
+
+    def _create_state(
+        self,
+        session_id: str,
+        active_skill_ids: tuple[str, ...],
+        active_skills: tuple[ActiveSkill, ...],
+    ) -> MeetingSessionState:
+        state = MeetingSessionState(
+            MeetingContextRetriever(self._retrieval, lambda event: self._emit(session_id, event)),
+            SuggestionCoordinator(
+                create_suggestion_generator(),
+                lambda event: self._emit(session_id, event),
+                active_skills=active_skills,
+            ),
+            active_skills=active_skills,
+            active_skill_ids=active_skill_ids,
+        )
+        self._sessions[session_id] = state
+        logger.debug(
+            "Created meeting session %s with %s active Skills", session_id, len(active_skills)
+        )
+        return state
 
     async def deactivate(
         self, session_id: str | None, source: str | None, connection: object | None

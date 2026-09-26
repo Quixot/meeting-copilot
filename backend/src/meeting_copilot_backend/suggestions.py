@@ -11,6 +11,7 @@ from uuid import uuid4
 
 from pydantic import BaseModel, Field
 
+from meeting_copilot_backend.skills import ActiveSkill
 from meeting_copilot_backend.suggestion_deduplication import postprocess_suggestions
 
 logger = logging.getLogger("meeting_copilot_backend.suggestions")
@@ -44,10 +45,20 @@ class SuggestionRequest(BaseModel):
     context_results: list[dict[str, object]]
     meeting_instructions: str | None = None
     recent_suggestions: list[Suggestion] = Field(default_factory=list)
+    active_skills: tuple[ActiveSkill, ...] = ()
 
 
 class SuggestionResponse(BaseModel):
     suggestions: list[Suggestion] = Field(default_factory=list)
+
+
+class SuggestionEvidence(BaseModel):
+    """Display-safe provenance attached only to meeting transport events."""
+
+    chunk_id: str
+    filename: str
+    section: str | None = None
+    page_number: int | None = None
 
 
 class SuggestionGenerator(Protocol):
@@ -86,10 +97,12 @@ class SuggestionCoordinator:
         generator: SuggestionGenerator,
         emit: Callable[[dict[str, object]], Awaitable[None]],
         config: SuggestionConfig = SuggestionConfig(),
+        active_skills: tuple[ActiveSkill, ...] = (),
     ) -> None:
         self._generator = generator
         self._emit = emit
         self._config = config
+        self._active_skills = active_skills
         self._utterances: deque[MeetingUtterance] = deque(maxlen=config.window_size)
         self._recent_suggestions: deque[Suggestion] = deque(maxlen=config.recent_suggestions_size)
         self._generation = 0
@@ -125,8 +138,17 @@ class SuggestionCoordinator:
                 utterances=list(self._utterances),
                 context_results=results,
                 recent_suggestions=list(self._recent_suggestions),
+                active_skills=self._active_skills,
             )
             logger.info("SuggestionRequest constructed generation=%s", generation)
+            if generation != self._generation:
+                return
+
+            generation_id = f"suggestion-{generation}"
+            await self._emit({"type": "suggestion.started", "generation_id": generation_id})
+            if generation != self._generation:
+                return
+
             response = await self._generator.generate(request)
             suggestions = postprocess_suggestions(request, response.suggestions)
             if generation == self._generation:
@@ -135,7 +157,8 @@ class SuggestionCoordinator:
                 await self._emit(
                     {
                         "type": "suggestion.updated",
-                        "suggestions": [item.model_dump(mode="json") for item in suggestions],
+                        "generation_id": generation_id,
+                        "suggestions": suggestion_transport_payloads(suggestions, results),
                     }
                 )
                 self._recent_suggestions.extend(suggestions)
@@ -147,5 +170,43 @@ class SuggestionCoordinator:
             )
             if generation == self._generation:
                 await self._emit(
-                    {"type": "suggestion.error", "message": "Suggestions are unavailable."}
+                    {
+                        "type": "suggestion.error",
+                        "generation_id": f"suggestion-{generation}",
+                        "message": "Suggestions are unavailable.",
+                    }
                 )
+
+
+def suggestion_transport_payloads(
+    suggestions: list[Suggestion],
+    context_results: list[dict[str, object]],
+) -> list[dict[str, object]]:
+    """Attach existing retrieval provenance without another database lookup."""
+    evidence_by_chunk_id: dict[str, SuggestionEvidence] = {}
+    for result in context_results:
+        chunk_id = result.get("chunk_id")
+        filename = result.get("filename")
+        if not isinstance(chunk_id, str) or not isinstance(filename, str):
+            continue
+        section = result.get("section")
+        page_number = result.get("page_number")
+        evidence_by_chunk_id[chunk_id] = SuggestionEvidence(
+            chunk_id=chunk_id,
+            filename=filename,
+            section=section if isinstance(section, str) else None,
+            page_number=page_number if isinstance(page_number, int) else None,
+        )
+
+    payloads: list[dict[str, object]] = []
+    for suggestion in suggestions:
+        payload = suggestion.model_dump(mode="json")
+        evidence = [
+            evidence_by_chunk_id[chunk_id].model_dump(mode="json")
+            for chunk_id in suggestion.evidence_chunk_ids
+            if chunk_id in evidence_by_chunk_id
+        ]
+        if evidence:
+            payload["evidence"] = evidence
+        payloads.append(payload)
+    return payloads

@@ -9,6 +9,7 @@ from dataclasses import dataclass
 from typing import Awaitable, Callable
 
 from meeting_copilot_backend.retrieval import RetrievalService
+from meeting_copilot_backend.transcript_quality import is_standalone_acknowledgement
 from meeting_copilot_backend.transcription import TranscriptResult
 
 logger = logging.getLogger("meeting_copilot_backend.context")
@@ -62,14 +63,9 @@ class MeetingContextRetriever:
         try:
             await asyncio.sleep(self._config.debounce_seconds)
             query = " ".join(entry.text.strip() for entry in self._entries).strip()
-            if len(query.split()) < self._config.minimum_words or query.lower() in {
-                "yes",
-                "okay",
-                "right",
-                "thanks",
-                "yeah",
-                "yep",
-            }:
+            if len(query.split()) < self._config.minimum_words or is_standalone_acknowledgement(
+                query
+            ):
                 logger.debug("Context rejected generation=%s", generation)
                 return
             logger.debug(

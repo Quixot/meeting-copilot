@@ -45,3 +45,12 @@ Version 1 intentionally uses the English-only base.en model. Multilingual transc
 ## Future extension points
 
 Future milestones may add domain services to the Python backend and additional presentation components to React. The current HTTP and WebSocket boundary provides a stable place for those capabilities without prescribing their implementation today.
+
+
+### Transcript quality gate
+
+The backend separates a raw transcript from a reasoning transcript. Every completed faster-whisper result continues to emit transcript.completed for the current-session Live Transcript UI. Before it enters the shared retrieval or suggestion histories, a deterministic TranscriptQualityGate conservatively excludes clearly empty, filler-only, or pathologically repetitive text.
+
+The gate is local, cheap, and provider-independent: it does not use a database, embeddings, an LLM, or frontend state. Accepted text can still be declined later by the narrower retrieval query-worthiness rules. Rejected text is not retained in either reasoning history, so it cannot trigger retrieval or suggestion generation or contaminate a later meaningful turn.
+
+The backend records faster-whisper segment diagnostics (maximum no_speech_prob and duration-weighted avg_logprob and compression_ratio) for diagnostics only. They are not filtering thresholds in this version. Future work can benchmark Whisper/VAD quality using those observations before changing STT configuration.

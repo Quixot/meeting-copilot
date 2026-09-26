@@ -1,6 +1,9 @@
 import asyncio
 import json
 import logging
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
+from uuid import UUID
 
 from fastapi import (
     Depends,
@@ -18,13 +21,17 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from meeting_copilot_backend.audio_ingestion import AudioIngestor
 from meeting_copilot_backend.context_retrieval import MeetingContextRetriever
 from meeting_copilot_backend.embeddings import EmbeddingService, SentenceTransformerEmbedder
-from meeting_copilot_backend.knowledge_database import get_session
-from meeting_copilot_backend.knowledge_models import Document
+from meeting_copilot_backend.knowledge_config import KnowledgeConfig
+from meeting_copilot_backend.knowledge_database import get_session, sessions
+from meeting_copilot_backend.knowledge_models import Document, Skill
 from meeting_copilot_backend.knowledge_schemas import DocumentResponse, SearchRequest, SearchResult
 from meeting_copilot_backend.knowledge_service import DocumentIngestionService
 from meeting_copilot_backend.meeting_sessions import MeetingSessionRegistry
 from meeting_copilot_backend.retrieval import RetrievalService
+from meeting_copilot_backend.skill_schemas import SkillDetailResponse, SkillResponse
+from meeting_copilot_backend.skills import DuplicateSkillError, SkillService, resolve_skills
 from meeting_copilot_backend.speech_segmentation import CompletedSpeechSegment
+from meeting_copilot_backend.transcript_quality import TranscriptQualityGate
 from meeting_copilot_backend.transcription import FasterWhisperBackend, TranscriptionService
 
 logger = logging.getLogger(__name__)
@@ -36,6 +43,17 @@ def configure_development_logging() -> None:
 
     application_logger = logging.getLogger("meeting_copilot_backend")
     application_logger.setLevel(logging.INFO)
+    application_logger.propagate = False
+    application_logger.disabled = False
+    if not any(
+        getattr(handler, "_meeting_application_handler", False)
+        for handler in application_logger.handlers
+    ):
+        handler = logging.StreamHandler()
+        handler._meeting_application_handler = True
+        handler.setFormatter(logging.Formatter("%(levelname)s: %(name)s: %(message)s"))
+        application_logger.addHandler(handler)
+
     context_logger.setLevel(logging.INFO)
     context_logger.propagate = False
     context_logger.disabled = False
@@ -55,20 +73,67 @@ def configure_development_logging() -> None:
         logging.getLogger(name).setLevel(logging.INFO)
 
 
+async def _run_embedding_warmup(service: EmbeddingService) -> None:
+    try:
+        await service.warmup()
+    except asyncio.CancelledError:
+        raise
+    except Exception:
+        logger.exception("Embedding warmup failed; later Knowledge Base requests can retry.")
+
+
+def schedule_embedding_warmup(
+    application: FastAPI,
+    service: EmbeddingService,
+    *,
+    enabled: bool,
+) -> asyncio.Task[None] | None:
+    """Schedule optional warmup without delaying FastAPI availability."""
+    if not enabled:
+        return None
+
+    logger.info("Embedding warmup scheduled")
+    task = asyncio.create_task(_run_embedding_warmup(service))
+    application.state.embedding_warmup_task = task
+    return task
+
+
+async def stop_embedding_warmup(application: FastAPI) -> None:
+    """Cancel an unfinished optional warmup task during application shutdown."""
+    task: asyncio.Task[None] | None = getattr(application.state, "embedding_warmup_task", None)
+    if task is None or task.done():
+        return
+
+    task.cancel()
+    try:
+        await task
+    except asyncio.CancelledError:
+        pass
+
+
+@asynccontextmanager
+async def lifespan(application: FastAPI) -> AsyncIterator[None]:
+    schedule_embedding_warmup(
+        application,
+        embedding_service,
+        enabled=knowledge_config.embedding_warmup_on_startup,
+    )
+    try:
+        yield
+    finally:
+        await stop_embedding_warmup(application)
+
+
 configure_development_logging()
-context_logger.info(
-    "Meeting context diagnostics enabled effective_level=%s handlers=%s propagate=%s disabled=%s",
-    context_logger.getEffectiveLevel(),
-    len(context_logger.handlers),
-    context_logger.propagate,
-    context_logger.disabled,
-)
+knowledge_config = KnowledgeConfig()
 transcription_service = TranscriptionService(FasterWhisperBackend())
-embedding_service = EmbeddingService(SentenceTransformerEmbedder())
+transcript_quality_gate = TranscriptQualityGate()
+embedding_service = EmbeddingService(SentenceTransformerEmbedder(knowledge_config))
 knowledge_service = DocumentIngestionService(embedding_service)
+skill_service = SkillService()
 retrieval_service = RetrievalService(embedding_service)
 meeting_sessions = MeetingSessionRegistry(retrieval_service)
-app = FastAPI(title="Meeting Copilot Backend")
+app = FastAPI(title="Meeting Copilot Backend", lifespan=lifespan)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["http://localhost:5173", "http://127.0.0.1:5173"],
@@ -111,6 +176,41 @@ async def delete_document(document_id: str, session: AsyncSession = Depends(get_
     await session.commit()
 
 
+@app.get("/api/skills", response_model=list[SkillResponse])
+async def list_skills(session: AsyncSession = Depends(get_session)):
+    statement = select(Skill).order_by(Skill.created_at.desc(), Skill.id.desc())
+    return (await session.scalars(statement)).all()
+
+
+@app.post("/api/skills/upload", response_model=SkillDetailResponse)
+async def upload_skill(file: UploadFile = File(...), session: AsyncSession = Depends(get_session)):
+    if not file.filename:
+        raise HTTPException(400, "A filename is required.")
+    try:
+        return await skill_service.upload(file.filename, await file.read(), session)
+    except DuplicateSkillError as error:
+        raise HTTPException(409, str(error)) from error
+    except ValueError as error:
+        raise HTTPException(400, str(error)) from error
+
+
+@app.get("/api/skills/{skill_id}", response_model=SkillDetailResponse)
+async def get_skill(skill_id: UUID, session: AsyncSession = Depends(get_session)):
+    skill = await session.get(Skill, skill_id)
+    if skill is None:
+        raise HTTPException(404, "Skill not found.")
+    return skill
+
+
+@app.delete("/api/skills/{skill_id}", status_code=204)
+async def delete_skill(skill_id: UUID, session: AsyncSession = Depends(get_session)) -> None:
+    skill = await session.get(Skill, skill_id)
+    if skill is None:
+        raise HTTPException(404, "Skill not found.")
+    await session.delete(skill)
+    await session.commit()
+
+
 @app.get("/health")
 async def health() -> dict[str, str]:
     return {"status": "ok"}
@@ -149,9 +249,40 @@ async def websocket_endpoint(websocket: WebSocket) -> None:
                         is_streaming = False
                     else:
                         meeting_session_id = session_value
-                        context_retriever = meeting_sessions.activate(
-                            meeting_session_id, ingestor.source, websocket, websocket.send_json
-                        )
+                        skill_ids = control.get("active_skill_ids", [])
+                        if not isinstance(skill_ids, list) or not all(
+                            isinstance(item, str) for item in skill_ids
+                        ):
+                            await send_audio_error(
+                                websocket, "active_skill_ids must be an array of UUID strings."
+                            )
+                            is_streaming = False
+                        else:
+
+                            async def resolve_selected(ids: list[str]):
+                                async with sessions() as session:
+                                    return await resolve_skills(ids, session)
+
+                            try:
+                                context_retriever = await meeting_sessions.activate_with_skills(
+                                    meeting_session_id,
+                                    ingestor.source,
+                                    websocket,
+                                    websocket.send_json,
+                                    skill_ids,
+                                    resolve_selected,
+                                )
+                            except ValueError as error:
+                                await send_audio_error(websocket, str(error))
+                                is_streaming = False
+                            else:
+                                await websocket.send_json(
+                                    {
+                                        "type": "audio.status",
+                                        "source": ingestor.source,
+                                        "status": "streaming",
+                                    }
+                                )
                 if isinstance(control, dict) and control.get("type") == "audio.stop":
                     await meeting_sessions.deactivate(
                         meeting_session_id, ingestor.source, websocket
@@ -220,16 +351,52 @@ async def emit_transcript(
                 "realtime_factor": result.realtime_factor,
             }
         )
-        context_logger.info(
-            "Transcript pipeline reached session=%s source=%s",
-            meeting_session_id,
+        decision = transcript_quality_gate.evaluate(result.text)
+        diagnostics = decision.diagnostics
+        transcription_diagnostics = result.diagnostics
+        context_logger.debug(
+            (
+                "Transcript quality source=%s accepted=%s reasons=%s tokens=%s unique=%s "
+                "filler_ratio=%.2f dominant_token_ratio=%.2f no_speech_prob=%s "
+                "avg_logprob=%s compression_ratio=%s"
+            ),
             result.source,
+            decision.accepted_for_reasoning,
+            [reason.value for reason in decision.reasons],
+            diagnostics.token_count,
+            diagnostics.unique_token_count,
+            diagnostics.filler_ratio,
+            diagnostics.dominant_token_ratio,
+            (
+                transcription_diagnostics.no_speech_prob
+                if transcription_diagnostics is not None
+                else None
+            ),
+            (
+                transcription_diagnostics.avg_logprob
+                if transcription_diagnostics is not None
+                else None
+            ),
+            (
+                transcription_diagnostics.compression_ratio
+                if transcription_diagnostics is not None
+                else None
+            ),
         )
-        context_logger.info(
-            "Transcript completed session=%s source=%s excerpt=%r",
+        if not decision.accepted_for_reasoning:
+            context_logger.info(
+                "Transcript rejected for reasoning session=%s source=%s reasons=%s tokens=%s",
+                meeting_session_id,
+                result.source,
+                [reason.value for reason in decision.reasons],
+                diagnostics.token_count,
+            )
+            return
+
+        context_logger.debug(
+            "Transcript accepted for reasoning session=%s source=%s",
             meeting_session_id,
             result.source,
-            result.text[:80],
         )
         meeting_sessions.add_utterance(meeting_session_id, result.source, result.text)
         context_retriever.add(result)
@@ -272,9 +439,6 @@ async def handle_control_message(
         except ValueError as error:
             await send_audio_error(websocket, str(error))
             return False
-        await websocket.send_json(
-            {"type": "audio.status", "source": ingestor.source, "status": "streaming"}
-        )
         return True
     if message.get("type") == "audio.stop":
         source = ingestor.source

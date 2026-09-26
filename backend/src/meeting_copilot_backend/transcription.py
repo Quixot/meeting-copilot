@@ -21,9 +21,20 @@ class TranscriptionConfig:
 
 
 @dataclass(frozen=True)
+class TranscriptionDiagnostics:
+    """Aggregated faster-whisper segment values retained for backend diagnostics."""
+
+    segment_count: int
+    no_speech_prob: float | None
+    avg_logprob: float | None
+    compression_ratio: float | None
+
+
+@dataclass(frozen=True)
 class BackendTranscription:
     text: str
     language: str
+    diagnostics: TranscriptionDiagnostics | None = None
 
 
 @dataclass(frozen=True)
@@ -34,6 +45,7 @@ class TranscriptResult:
     duration_ms: int
     transcription_ms: int
     realtime_factor: float
+    diagnostics: TranscriptionDiagnostics | None = None
 
 
 class TranscriptionBackend(Protocol):
@@ -61,8 +73,13 @@ class FasterWhisperBackend:
             vad_filter=False,
             condition_on_previous_text=False,
         )
-        text = " ".join(item.text.strip() for item in segments).strip()
-        return BackendTranscription(text=text, language=info.language or "und")
+        completed_segments = list(segments)
+        text = " ".join(item.text.strip() for item in completed_segments).strip()
+        return BackendTranscription(
+            text=text,
+            language=info.language or "und",
+            diagnostics=_aggregate_diagnostics(completed_segments),
+        )
 
 
 class TranscriptionService:
@@ -88,4 +105,40 @@ class TranscriptionService:
             duration_ms=segment.duration_ms,
             transcription_ms=elapsed_ms,
             realtime_factor=elapsed_ms / segment.duration_ms,
+            diagnostics=transcription.diagnostics,
         )
+
+
+def _aggregate_diagnostics(segments: list[object]) -> TranscriptionDiagnostics | None:
+    """Use max no-speech probability and duration-weighted text quality values."""
+    if not segments:
+        return None
+
+    weighted_values: list[tuple[float, float, float]] = []
+    no_speech_probabilities: list[float] = []
+    for segment in segments:
+        try:
+            start = float(getattr(segment, "start"))
+            end = float(getattr(segment, "end"))
+            avg_logprob = float(getattr(segment, "avg_logprob"))
+            compression_ratio = float(getattr(segment, "compression_ratio"))
+            no_speech_probability = float(getattr(segment, "no_speech_prob"))
+        except (AttributeError, TypeError, ValueError):
+            continue
+        weighted_values.append((max(end - start, 0.0), avg_logprob, compression_ratio))
+        no_speech_probabilities.append(no_speech_probability)
+
+    if not weighted_values:
+        return None
+    total_weight = sum(weight for weight, _, _ in weighted_values)
+    if total_weight == 0:
+        total_weight = float(len(weighted_values))
+        weighted_values = [(1.0, avg_logprob, ratio) for _, avg_logprob, ratio in weighted_values]
+    avg_logprob = sum(weight * value for weight, value, _ in weighted_values) / total_weight
+    compression_ratio = sum(weight * value for weight, _, value in weighted_values) / total_weight
+    return TranscriptionDiagnostics(
+        segment_count=len(segments),
+        no_speech_prob=max(no_speech_probabilities),
+        avg_logprob=avg_logprob,
+        compression_ratio=compression_ratio,
+    )

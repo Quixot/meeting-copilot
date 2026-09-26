@@ -1,6 +1,6 @@
 from io import BytesIO
 
-import fitz
+import pymupdf
 from docx import Document as DocxDocument
 
 from meeting_copilot_backend.chunking import ExtractedUnit, chunk_units
@@ -53,7 +53,7 @@ def test_docx_extraction_preserves_heading_provenance() -> None:
 
 
 def test_pdf_extraction_preserves_page_provenance() -> None:
-    pdf = fitz.open()
+    pdf = pymupdf.open()
     pdf.new_page().insert_text((72, 72), "First page")
     pdf.new_page().insert_text((72, 72), "Second page")
 
