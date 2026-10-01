@@ -125,3 +125,17 @@ class SpeechSegmenter:
         self._candidate_frames = self._silence_frames = self._frame_number = 0
         self._segment_frames.clear()
         self._speech_started_frame = self._last_speech_frame = None
+
+    def finalize(self) -> SegmentationResult:
+        """Flush an active segment at end-of-stream without changing live processing."""
+        if not self.is_speaking:
+            return SegmentationResult()
+        assert self._speech_started_frame is not None and self._last_speech_frame is not None
+        duration_ms = (self._last_speech_frame - self._speech_started_frame + 1) * FRAME_DURATION_MS
+        segment = CompletedSpeechSegment(self._source, tuple(self._segment_frames), duration_ms)
+        self._segment_frames = []
+        self._speech_started_frame = self._last_speech_frame = None
+        self._silence_frames = 0
+        return SegmentationResult(
+            (SpeechEvent("speech.ended", self._source, duration_ms),), segment
+        )

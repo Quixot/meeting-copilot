@@ -13,6 +13,7 @@ from meeting_copilot_backend.stt_benchmark import (
     STTBenchmarkConfig,
     STTBenchmarkRunner,
     aggregate_metrics,
+    analyze_no_speech_prob,
     build_comparison,
     character_error_counts,
     collect_gpu_preflight,
@@ -648,7 +649,18 @@ def test_compare_cli_reads_only_synthetic_json_reports(
     assert "runtime" not in reports[0]
 
 
-@pytest.mark.parametrize("command", ["gpu-check", "compare"])
+def test_no_speech_analysis_keeps_speech_and_noise_diagnostics_separate() -> None:
+    report = comparison_report()
+    report["samples"][0]["no_speech_prob"] = 0.1
+    report["samples"][1]["no_speech_prob"] = 0.9
+
+    analysis = analyze_no_speech_prob(report)
+
+    assert analysis["speech"] == {"count": 1, "min": 0.1, "median": 0.1, "max": 0.1}
+    assert analysis["noise"] == {"count": 1, "min": 0.9, "median": 0.9, "max": 0.9}
+
+
+@pytest.mark.parametrize("command", ["gpu-check", "compare", "no-speech-analysis"])
 def test_new_benchmark_subcommands_expose_help(command: str) -> None:
     with pytest.raises(SystemExit, match="0"):
         main([command, "--help"])

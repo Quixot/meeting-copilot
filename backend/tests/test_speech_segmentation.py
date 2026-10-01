@@ -46,6 +46,19 @@ def test_sustained_speech_produces_one_start_and_one_end() -> None:
     assert ended.completed_segment is not None
 
 
+def test_finalize_flushes_active_speech_at_end_of_stream() -> None:
+    segmenter = SpeechSegmenter("microphone", MockDetector([True] * 8))
+    for _ in range(8):
+        segmenter.process(FRAME)
+
+    result = segmenter.finalize()
+
+    assert [event.type for event in result.events] == ["speech.ended"]
+    assert result.events[0].duration_ms == 160
+    assert result.completed_segment is not None
+    assert not segmenter.is_speaking
+
+
 def test_short_internal_pause_does_not_split_an_utterance() -> None:
     results = process([True] * 8 + [False] * 5 + [True] * 5 + [False] * 15)
 

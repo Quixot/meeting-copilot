@@ -651,19 +651,21 @@ def load_comparison_reports(paths: Sequence[Path]) -> list[dict[str, object]]:
     """Load saved JSON benchmark reports only; this intentionally never touches models."""
     if len(paths) < 2:
         raise ValueError("Compare requires at least two benchmark report paths.")
-    reports: list[dict[str, object]] = []
-    for path in paths:
-        try:
-            value = json.loads(path.expanduser().read_text())
-        except FileNotFoundError as error:
-            raise ValueError(f"Benchmark report does not exist: {path}") from error
-        except json.JSONDecodeError as error:
-            raise ValueError(f"Benchmark report is not valid JSON: {path}") from error
-        if not isinstance(value, dict):
-            raise ValueError(f"Benchmark report must be an object: {path}")
-        reports.append(value)
+    reports = [load_benchmark_report(path) for path in paths]
     validate_comparable_reports(reports)
     return reports
+
+
+def load_benchmark_report(path: Path) -> dict[str, object]:
+    try:
+        value = json.loads(path.expanduser().read_text())
+    except FileNotFoundError as error:
+        raise ValueError(f"Benchmark report does not exist: {path}") from error
+    except json.JSONDecodeError as error:
+        raise ValueError(f"Benchmark report is not valid JSON: {path}") from error
+    if not isinstance(value, dict):
+        raise ValueError(f"Benchmark report must be an object: {path}")
+    return value
 
 
 def validate_comparable_reports(reports: Sequence[dict[str, object]]) -> None:
@@ -1044,6 +1046,36 @@ def _format_milliseconds(value: object) -> str:
     return "n/a" if value is None else f"{int(value)}ms"
 
 
+def analyze_no_speech_prob(report: dict[str, object]) -> dict[str, dict[str, float | int | None]]:
+    """Describe existing Whisper diagnostics only; this does not set a production threshold."""
+    groups: dict[str, list[float]] = {"speech": [], "noise": []}
+    for sample in _report_samples(report):
+        value = sample.get("no_speech_prob")
+        if value is None:
+            continue
+        groups["speech" if sample.get("expected_speech") is True else "noise"].append(float(value))
+    return {
+        name: {
+            "count": len(values),
+            "min": min(values) if values else None,
+            "median": statistics.median(values) if values else None,
+            "max": max(values) if values else None,
+        }
+        for name, values in groups.items()
+    }
+
+
+def format_no_speech_analysis(analysis: dict[str, dict[str, float | int | None]]) -> str:
+    lines = ["Whisper no_speech_prob analysis (exploratory; no threshold is applied)"]
+    for name in ("speech", "noise"):
+        values = analysis[name]
+        lines.append(
+            f"  {name}: count={values['count']} min={_format_decimal(values['min'])} "
+            f"median={_format_decimal(values['median'])} max={_format_decimal(values['max'])}"
+        )
+    return "\n".join(lines)
+
+
 def _elapsed_ms(started: float) -> int:
     return round((perf_counter() - started) * 1_000)
 
@@ -1069,6 +1101,18 @@ def main(argv: list[str] | None = None) -> None:
     compare.add_argument("reports", nargs="+", type=Path)
     compare.add_argument("--output", type=Path)
     compare.add_argument("--overwrite", action="store_true")
+    vad_compare = subcommands.add_parser(
+        "vad-compare",
+        help="Compare production WebRTC VAD with bundled faster-whisper Silero VAD.",
+    )
+    vad_compare.add_argument("--manifest", required=True, type=Path)
+    vad_compare.add_argument("--output", type=Path)
+    vad_compare.add_argument("--overwrite", action="store_true")
+    no_speech = subcommands.add_parser(
+        "no-speech-analysis",
+        help="Analyze existing Whisper no_speech_prob fields without loading Whisper.",
+    )
+    no_speech.add_argument("report", type=Path)
     args = parser.parse_args(argv)
 
     if args.command == "gpu-check":
@@ -1079,6 +1123,14 @@ def main(argv: list[str] | None = None) -> None:
         if args.output:
             write_report(comparison, args.output, overwrite=args.overwrite)
         print(format_comparison(comparison))
+        return
+    if args.command == "vad-compare":
+        from meeting_copilot_backend.vad_benchmark import run_cli
+
+        print(run_cli(args.manifest, args.output, args.overwrite))
+        return
+    if args.command == "no-speech-analysis":
+        print(format_no_speech_analysis(analyze_no_speech_prob(load_benchmark_report(args.report))))
         return
 
     config = STTBenchmarkConfig(
