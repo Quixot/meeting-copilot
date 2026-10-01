@@ -188,3 +188,25 @@ uv run meeting-copilot-stt-benchmark compare \
 ```
 
 Comparison validates corpus sample IDs and fixed decoding settings, then reports separate metric deltas, category WER/CER, per-sample changes, technical-term changes, and raw noise hypotheses with Quality Gate decisions. It intentionally has no composite score or automatic winner.
+
+### VAD and silence-handling comparison
+
+Milestone 11C compares the current production WebRTC VAD state machine against the CPU-only Silero VAD bundled with `faster-whisper`. It does not change the live detector, enable Whisper `vad_filter`, or run STT. The WebRTC adapter preserves mode 3, 20 ms frames, 200 ms pre-roll, 160 ms confirmation, and 300 ms silence hangover. Silero uses one explicit initial configuration: threshold `0.5`, minimum speech `160 ms`, minimum silence `300 ms`, and `100 ms` padding. These algorithms have different padding semantics and are not treated as parameter-identical.
+
+Run the local corpus manually:
+
+```bash
+cd backend
+uv run meeting-copilot-stt-benchmark vad-compare \
+  --manifest data/stt_benchmark/manifest.jsonl \
+  --output data/stt_benchmark/results/vad-comparison.json
+```
+
+The report measures clip-level detection only: `expected_speech=true` means a clip contains audible speech and should yield at least one segment, while `false` means it should yield none. The corpus has no annotated speech boundaries, so segment timing is descriptive rather than onset/offset accuracy. Review speech recall, noise rejection, false-positive noise clips, false-negative speech clips, per-category short/filler misses, segment duration, and VAD processing RTF separately. VAD, Whisper `no_speech_prob`, and TranscriptQualityGate remain separate layers; no threshold is activated from this experiment.
+
+Existing STT result JSON can be inspected without loading Whisper to compare recorded `no_speech_prob` ranges for speech and noise clips:
+
+```bash
+uv run meeting-copilot-stt-benchmark no-speech-analysis \
+  data/stt_benchmark/results/base-en-cpu-int8.json
+```
