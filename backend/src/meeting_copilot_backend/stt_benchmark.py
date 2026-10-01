@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import importlib.metadata
 import json
 import math
 import re
@@ -38,6 +39,12 @@ _REQUIRED_FIELDS = (
 )
 _METRIC_TOKEN_PATTERN = re.compile(r"[^\w\s]", re.UNICODE)
 _TECHNICAL_TERM_PATTERN = re.compile(r"[^\w]", re.UNICODE)
+_COMPARABLE_CONFIG_FIELDS = (
+    "language",
+    "beam_size",
+    "condition_on_previous_text",
+    "vad_filter",
+)
 
 
 @dataclass(frozen=True)
@@ -103,10 +110,106 @@ class EditCounts:
         return self.errors / self.reference_units
 
 
+@dataclass(frozen=True)
+class GPUPreflight:
+    """Small CTranslate2-only runtime inspection; it never constructs a Whisper model."""
+
+    faster_whisper_version: str | None
+    ctranslate2_version: str | None
+    cuda_device_count: int | None
+    supported_compute_types: tuple[str, ...]
+    error: str | None = None
+
+
 class BenchmarkTranscriber(Protocol):
     def load(self) -> None: ...
 
     def transcribe(self, segment: CompletedSpeechSegment) -> BackendTranscription: ...
+
+
+def collect_gpu_preflight(ctranslate2_module: object | None = None) -> GPUPreflight:
+    """Inspect CTranslate2 without loading a model or performing inference."""
+    faster_whisper_version = _distribution_version("faster-whisper")
+    if ctranslate2_module is None:
+        try:
+            import ctranslate2
+        except ImportError as error:
+            return GPUPreflight(
+                faster_whisper_version=faster_whisper_version,
+                ctranslate2_version=None,
+                cuda_device_count=None,
+                supported_compute_types=(),
+                error=f"CTranslate2 is unavailable: {error}",
+            )
+        ctranslate2_module = ctranslate2
+
+    try:
+        cuda_device_count = int(getattr(ctranslate2_module, "get_cuda_device_count")())
+        supported_compute_types = tuple(
+            str(value)
+            for value in getattr(ctranslate2_module, "get_supported_compute_types")("cuda")
+        )
+    except (AttributeError, RuntimeError, TypeError, ValueError) as error:
+        return GPUPreflight(
+            faster_whisper_version=faster_whisper_version,
+            ctranslate2_version=_module_version(ctranslate2_module),
+            cuda_device_count=None,
+            supported_compute_types=(),
+            error=f"CTranslate2 CUDA inspection failed: {error}",
+        )
+
+    return GPUPreflight(
+        faster_whisper_version=faster_whisper_version,
+        ctranslate2_version=_module_version(ctranslate2_module),
+        cuda_device_count=cuda_device_count,
+        supported_compute_types=supported_compute_types,
+        error=None,
+    )
+
+
+def runtime_metadata() -> dict[str, object]:
+    """Return bounded runtime metadata for new reports, even without CUDA."""
+    preflight = collect_gpu_preflight()
+    return {
+        "faster_whisper_version": preflight.faster_whisper_version,
+        "ctranslate2_version": preflight.ctranslate2_version,
+        "cuda_device_count": preflight.cuda_device_count,
+        "supported_compute_types": list(preflight.supported_compute_types),
+        "cuda_inspection_error": preflight.error,
+    }
+
+
+def format_gpu_preflight(preflight: GPUPreflight) -> str:
+    device_count = (
+        str(preflight.cuda_device_count)
+        if preflight.cuda_device_count is not None
+        else "unavailable"
+    )
+    lines = [
+        "STT GPU preflight",
+        f"  faster-whisper: {preflight.faster_whisper_version or 'unavailable'}",
+        f"  CTranslate2: {preflight.ctranslate2_version or 'unavailable'}",
+        f"  CUDA device count: {device_count}",
+        "  supported CUDA compute types: "
+        + (", ".join(preflight.supported_compute_types) or "unavailable"),
+    ]
+    if preflight.error:
+        lines.append(f"  CUDA unavailable or unusable: {preflight.error}")
+    elif preflight.cuda_device_count == 0:
+        lines.append("  CUDA unavailable or unusable: no CUDA devices are visible to CTranslate2.")
+    return "\n".join(lines)
+
+
+def _distribution_version(distribution: str) -> str | None:
+    try:
+        return importlib.metadata.version(distribution)
+    except importlib.metadata.PackageNotFoundError:
+        return None
+
+
+def _module_version(module: object) -> str | None:
+    version = getattr(module, "__version__", None)
+    return str(version) if version is not None else _distribution_version("ctranslate2")
 
 
 def load_corpus(manifest_path: Path) -> BenchmarkCorpus:
@@ -147,8 +250,8 @@ def _parse_sample(value: object, root: Path, line_number: int) -> BenchmarkSampl
     sample_id = _required_string(value["id"], "id", line_number)
     audio = _required_string(value["audio"], "audio", line_number)
     category = _required_string(value["category"], "category", line_number)
-    reference = _required_string(value["reference"], "reference", line_number)
     expected_speech = _required_bool(value["expected_speech"], "expected_speech", line_number)
+    reference = _required_reference(value["reference"], expected_speech, line_number)
     expected_for_reasoning = _required_bool(
         value["expected_for_reasoning"], "expected_for_reasoning", line_number
     )
@@ -188,6 +291,18 @@ def _required_string(value: object, field_name: str, line_number: int) -> str:
     if not isinstance(value, str) or not value.strip():
         raise ValueError(f"Manifest line {line_number}: {field_name} must be a non-empty string.")
     return value
+
+
+def _required_reference(value: object, expected_speech: bool, line_number: int) -> str:
+    if not isinstance(value, str):
+        raise ValueError(f"Manifest line {line_number}: reference must be a string.")
+    reference = value.strip()
+    if expected_speech and not reference:
+        raise ValueError(
+            f"Manifest line {line_number}: reference must be non-empty "
+            "when expected_speech is true."
+        )
+    return reference
 
 
 def _required_bool(value: object, field_name: str, line_number: int) -> bool:
@@ -322,15 +437,24 @@ class STTBenchmarkRunner:
             [TranscriptionConfig], BenchmarkTranscriber
         ] = FasterWhisperBackend,
         quality_gate: TranscriptQualityGate | None = None,
+        runtime_metadata_provider: Callable[[], dict[str, object]] = runtime_metadata,
     ) -> None:
         self._config = config
         self._transcriber_factory = transcriber_factory
         self._quality_gate = quality_gate or TranscriptQualityGate()
+        self._runtime_metadata_provider = runtime_metadata_provider
 
     def run(self, corpus: BenchmarkCorpus) -> dict[str, object]:
         transcriber = self._transcriber_factory(self._config.transcription_config())
         load_started = perf_counter()
-        transcriber.load()
+        try:
+            transcriber.load()
+        except Exception as error:
+            raise RuntimeError(
+                "Benchmark model construction failed "
+                f"(model={self._config.model}, device={self._config.device}, "
+                f"compute_type={self._config.compute_type}): {error}"
+            ) from error
         model_load_ms = _elapsed_ms(load_started)
 
         sample_reports: list[dict[str, object]] = []
@@ -347,6 +471,7 @@ class STTBenchmarkRunner:
             "benchmark_version": BENCHMARK_VERSION,
             "created_at": datetime.now(UTC).isoformat(),
             "config": asdict(self._config),
+            "runtime": self._runtime_metadata_provider(),
             "corpus": {
                 "manifest": str(corpus.manifest_path),
                 "sample_count": len(corpus.samples),
@@ -522,6 +647,267 @@ def percentile(values: Sequence[float], fraction: float) -> float | None:
     return ordered[index]
 
 
+def load_comparison_reports(paths: Sequence[Path]) -> list[dict[str, object]]:
+    """Load saved JSON benchmark reports only; this intentionally never touches models."""
+    if len(paths) < 2:
+        raise ValueError("Compare requires at least two benchmark report paths.")
+    reports: list[dict[str, object]] = []
+    for path in paths:
+        try:
+            value = json.loads(path.expanduser().read_text())
+        except FileNotFoundError as error:
+            raise ValueError(f"Benchmark report does not exist: {path}") from error
+        except json.JSONDecodeError as error:
+            raise ValueError(f"Benchmark report is not valid JSON: {path}") from error
+        if not isinstance(value, dict):
+            raise ValueError(f"Benchmark report must be an object: {path}")
+        reports.append(value)
+    validate_comparable_reports(reports)
+    return reports
+
+
+def validate_comparable_reports(reports: Sequence[dict[str, object]]) -> None:
+    """Reject runs with different corpus identities or fixed decoding settings."""
+    if len(reports) < 2:
+        raise ValueError("Compare requires at least two benchmark reports.")
+    baseline = reports[0]
+    baseline_version = baseline.get("benchmark_version")
+    baseline_samples = _report_samples(baseline)
+    baseline_ids = _sample_ids(baseline_samples)
+    baseline_config = _report_mapping(baseline, "config")
+    baseline_corpus = _report_mapping(baseline, "corpus")
+    baseline_count = baseline_corpus.get("sample_count")
+    baseline_categories = baseline_corpus.get("category_counts")
+
+    for index, candidate in enumerate(reports[1:], start=2):
+        if candidate.get("benchmark_version") != baseline_version:
+            raise ValueError(f"Report {index}: benchmark_version differs from the baseline.")
+        candidate_samples = _report_samples(candidate)
+        if _sample_ids(candidate_samples) != baseline_ids:
+            raise ValueError(f"Report {index}: sample IDs differ from the baseline.")
+        candidate_corpus = _report_mapping(candidate, "corpus")
+        if candidate_corpus.get("sample_count") != baseline_count:
+            raise ValueError(f"Report {index}: corpus sample count differs from the baseline.")
+        if candidate_corpus.get("category_counts") != baseline_categories:
+            raise ValueError(f"Report {index}: corpus category counts differ from the baseline.")
+        candidate_config = _report_mapping(candidate, "config")
+        for field in _COMPARABLE_CONFIG_FIELDS:
+            if candidate_config.get(field) != baseline_config.get(field):
+                raise ValueError(f"Report {index}: config.{field} differs from the baseline.")
+
+
+def build_comparison(reports: Sequence[dict[str, object]]) -> dict[str, object]:
+    """Build deterministic aggregate and per-sample deltas from compatible reports."""
+    validate_comparable_reports(reports)
+    baseline = reports[0]
+    configurations = [_configuration_summary(report) for report in reports]
+    baseline_samples = _samples_by_id(baseline)
+    comparisons = [
+        _compare_candidate(baseline, candidate, baseline_samples) for candidate in reports[1:]
+    ]
+    return {
+        "benchmark_version": baseline["benchmark_version"],
+        "baseline": configurations[0],
+        "configurations": configurations,
+        "comparisons": comparisons,
+    }
+
+
+def _compare_candidate(
+    baseline: dict[str, object],
+    candidate: dict[str, object],
+    baseline_samples: dict[str, dict[str, object]],
+) -> dict[str, object]:
+    candidate_samples = _samples_by_id(candidate)
+    per_sample = [
+        _sample_delta(baseline_samples[sample_id], candidate_samples[sample_id])
+        for sample_id in baseline_samples
+    ]
+    return {
+        "configuration": _configuration_label(candidate),
+        "deltas": _aggregate_deltas(baseline, candidate),
+        "category_metrics": _category_metrics(candidate),
+        "sample_changes": per_sample,
+        "technical_term_changes": _technical_term_changes(baseline_samples, candidate_samples),
+        "noise_samples": _noise_comparison(baseline_samples, candidate_samples),
+    }
+
+
+def _aggregate_deltas(
+    baseline: dict[str, object], candidate: dict[str, object]
+) -> dict[str, float | None]:
+    baseline_aggregate = _report_mapping(baseline, "aggregate")
+    candidate_aggregate = _report_mapping(candidate, "aggregate")
+    fields = (
+        "wer",
+        "cer",
+        "technical_term_recall",
+        "hallucination_rate",
+        "median_rtf",
+        "p95_rtf",
+    )
+    return {
+        field: _numeric_delta(candidate_aggregate.get(field), baseline_aggregate.get(field))
+        for field in fields
+    }
+
+
+def _numeric_delta(candidate: object, baseline: object) -> float | None:
+    if candidate is None or baseline is None:
+        return None
+    return float(candidate) - float(baseline)
+
+
+def _sample_delta(baseline: dict[str, object], candidate: dict[str, object]) -> dict[str, object]:
+    baseline_wer = _error_rate(baseline.get("wer"))
+    candidate_wer = _error_rate(candidate.get("wer"))
+    return {
+        "sample_id": baseline["sample_id"],
+        "category": baseline["category"],
+        "wer_delta": _numeric_delta(candidate_wer, baseline_wer),
+        "exact_match_gained": baseline_wer != 0 and candidate_wer == 0,
+        "exact_match_lost": baseline_wer == 0 and candidate_wer != 0,
+    }
+
+
+def _technical_term_changes(
+    baseline_samples: dict[str, dict[str, object]],
+    candidate_samples: dict[str, dict[str, object]],
+) -> list[dict[str, object]]:
+    changes: list[dict[str, object]] = []
+    for sample_id, baseline in baseline_samples.items():
+        baseline_terms = _technical_terms_by_name(baseline)
+        candidate_terms = _technical_terms_by_name(candidate_samples[sample_id])
+        for term, baseline_matched in baseline_terms.items():
+            candidate_matched = candidate_terms.get(term)
+            if candidate_matched is None or candidate_matched == baseline_matched:
+                continue
+            changes.append(
+                {
+                    "sample_id": sample_id,
+                    "term": term,
+                    "change": "matched" if candidate_matched else "missed",
+                }
+            )
+    return changes
+
+
+def _noise_comparison(
+    baseline_samples: dict[str, dict[str, object]],
+    candidate_samples: dict[str, dict[str, object]],
+) -> list[dict[str, object]]:
+    return [
+        {
+            "sample_id": sample_id,
+            "baseline_hypothesis": baseline["hypothesis"],
+            "candidate_hypothesis": candidate_samples[sample_id]["hypothesis"],
+            "baseline_quality_gate_accepted": _quality_gate_accepted(baseline),
+            "candidate_quality_gate_accepted": _quality_gate_accepted(candidate_samples[sample_id]),
+        }
+        for sample_id, baseline in baseline_samples.items()
+        if baseline.get("expected_speech") is False
+    ]
+
+
+def _category_metrics(report: dict[str, object]) -> dict[str, dict[str, float | None]]:
+    categories: dict[str, list[dict[str, object]]] = {}
+    for sample in _report_samples(report):
+        categories.setdefault(str(sample["category"]), []).append(sample)
+    return {
+        category: {
+            "wer": _aggregate_error_rate(samples, "wer"),
+            "cer": _aggregate_error_rate(samples, "cer"),
+        }
+        for category, samples in sorted(categories.items())
+    }
+
+
+def _aggregate_error_rate(samples: Sequence[dict[str, object]], field: str) -> float | None:
+    reports = [sample.get(field) for sample in samples if sample.get("expected_speech") is True]
+    counts = _sum_error_counts(reports)
+    return counts.rate
+
+
+def _configuration_label(report: dict[str, object]) -> dict[str, object]:
+    config = _report_mapping(report, "config")
+    return {
+        "model": config.get("model"),
+        "device": config.get("device"),
+        "compute_type": config.get("compute_type"),
+    }
+
+
+def _configuration_summary(report: dict[str, object]) -> dict[str, object]:
+    aggregate = _report_mapping(report, "aggregate")
+    quality_gate = aggregate.get("quality_gate")
+    quality = quality_gate if isinstance(quality_gate, dict) else {}
+    return {
+        **_configuration_label(report),
+        "metrics": {
+            "wer": aggregate.get("wer"),
+            "cer": aggregate.get("cer"),
+            "technical_term_recall": aggregate.get("technical_term_recall"),
+            "noise_hallucinations": aggregate.get("noise_hallucinations"),
+            "noise_samples": aggregate.get("noise_samples"),
+            "hallucination_rate": aggregate.get("hallucination_rate"),
+            "false_accept": quality.get("false_accept"),
+            "false_reject": quality.get("false_reject"),
+            "median_rtf": aggregate.get("median_rtf"),
+            "p95_rtf": aggregate.get("p95_rtf"),
+            "model_load_ms": aggregate.get("model_load_ms"),
+            "first_transcription_ms": aggregate.get("first_transcription_ms"),
+        },
+    }
+
+
+def _report_mapping(report: dict[str, object], field: str) -> dict[str, object]:
+    value = report.get(field)
+    if not isinstance(value, dict):
+        raise ValueError(f"Benchmark report is missing an object {field!r} field.")
+    return value
+
+
+def _report_samples(report: dict[str, object]) -> list[dict[str, object]]:
+    samples = report.get("samples")
+    if not isinstance(samples, list) or not all(isinstance(sample, dict) for sample in samples):
+        raise ValueError("Benchmark report is missing a samples array.")
+    return samples
+
+
+def _sample_ids(samples: Sequence[dict[str, object]]) -> list[str]:
+    ids = [sample.get("sample_id") for sample in samples]
+    if not all(isinstance(sample_id, str) for sample_id in ids):
+        raise ValueError("Benchmark report samples must have string sample_id values.")
+    return [str(sample_id) for sample_id in ids]
+
+
+def _samples_by_id(report: dict[str, object]) -> dict[str, dict[str, object]]:
+    samples = _report_samples(report)
+    return {str(sample["sample_id"]): sample for sample in samples}
+
+
+def _error_rate(value: object) -> float | None:
+    return (
+        float(value["rate"]) if isinstance(value, dict) and value.get("rate") is not None else None
+    )
+
+
+def _technical_terms_by_name(sample: dict[str, object]) -> dict[str, bool]:
+    terms = sample.get("technical_terms")
+    if not isinstance(terms, list):
+        return {}
+    return {
+        str(term["term"]): term.get("matched") is True
+        for term in terms
+        if isinstance(term, dict) and isinstance(term.get("term"), str)
+    }
+
+
+def _quality_gate_accepted(sample: dict[str, object]) -> bool | None:
+    gate = sample.get("quality_gate")
+    return gate.get("accepted_for_reasoning") is True if isinstance(gate, dict) else None
+
+
 def write_report(report: dict[str, object], output_path: Path, *, overwrite: bool) -> None:
     output = output_path.expanduser()
     if output.exists() and not overwrite:
@@ -576,12 +962,86 @@ def format_summary(report: dict[str, object]) -> str:
     )
 
 
+def format_comparison(comparison: dict[str, object]) -> str:
+    """Render a deliberately score-free table; decisions remain a human review step."""
+    configurations = comparison["configurations"]
+    candidate_comparisons = comparison["comparisons"]
+    if not isinstance(configurations, list) or not isinstance(candidate_comparisons, list):
+        raise ValueError("Invalid comparison data.")
+    lines = [
+        "STT benchmark comparison",
+        "",
+        "Config                     WER  CER Tech Halluc. FA FR MedRTF P95RTF Load First",
+        "-----------------------------------------------------------------------------------------------------",
+    ]
+    for configuration in configurations:
+        if not isinstance(configuration, dict):
+            raise ValueError("Invalid comparison configuration.")
+        metrics = configuration.get("metrics")
+        if not isinstance(metrics, dict):
+            raise ValueError("Invalid comparison metrics.")
+        label = " ".join(
+            str(configuration.get(field, "?")) for field in ("model", "device", "compute_type")
+        )
+        lines.append(
+            f"{label[:34]:34} "
+            f"{_format_rate(metrics.get('wer')):>6} "
+            f"{_format_rate(metrics.get('cer')):>6} "
+            f"{_format_rate(metrics.get('technical_term_recall')):>6} "
+            f"{_format_hallucinations(metrics):>8} "
+            f"{str(metrics.get('false_accept', 'n/a')):>3} "
+            f"{str(metrics.get('false_reject', 'n/a')):>3} "
+            f"{_format_decimal(metrics.get('median_rtf')):>11} "
+            f"{_format_decimal(metrics.get('p95_rtf')):>8} "
+            f"{_format_milliseconds(metrics.get('model_load_ms')):>5} "
+            f"{_format_milliseconds(metrics.get('first_transcription_ms')):>5}"
+        )
+    lines.extend(["", "Candidate deltas versus the first report:"])
+    for configuration, candidate in zip(configurations[1:], candidate_comparisons, strict=True):
+        if not isinstance(configuration, dict) or not isinstance(candidate, dict):
+            raise ValueError("Invalid comparison configuration.")
+        deltas = candidate.get("deltas")
+        if not isinstance(deltas, dict):
+            raise ValueError("Invalid comparison deltas.")
+        label = str(configuration.get("model", "?"))
+        lines.append(
+            f"  {label}: WER {_format_signed_rate(deltas.get('wer'))}, "
+            f"CER {_format_signed_rate(deltas.get('cer'))}, "
+            f"technical recall {_format_signed_rate(deltas.get('technical_term_recall'))}, "
+            f"hallucination rate {_format_signed_rate(deltas.get('hallucination_rate'))}, "
+            f"median RTF {_format_signed_decimal(deltas.get('median_rtf'))}, "
+            f"p95 RTF {_format_signed_decimal(deltas.get('p95_rtf'))}"
+        )
+    lines.append("")
+    lines.append("Negative WER/CER/hallucination/RTF deltas are improvements;")
+    lines.append("positive technical recall is an improvement.")
+    return "\n".join(lines)
+
+
 def _format_rate(value: object) -> str:
     return "n/a" if value is None else f"{float(value) * 100:.1f}%"
 
 
 def _format_decimal(value: object) -> str:
     return "n/a" if value is None else f"{float(value):.3f}"
+
+
+def _format_signed_rate(value: object) -> str:
+    return "n/a" if value is None else f"{float(value):+.1%}"
+
+
+def _format_signed_decimal(value: object) -> str:
+    return "n/a" if value is None else f"{float(value):+.3f}"
+
+
+def _format_hallucinations(metrics: dict[str, object]) -> str:
+    hallucinations = metrics.get("noise_hallucinations")
+    samples = metrics.get("noise_samples")
+    return "n/a" if hallucinations is None or samples is None else f"{hallucinations}/{samples}"
+
+
+def _format_milliseconds(value: object) -> str:
+    return "n/a" if value is None else f"{int(value)}ms"
 
 
 def _elapsed_ms(started: float) -> int:
@@ -600,7 +1060,26 @@ def main(argv: list[str] | None = None) -> None:
     run.add_argument("--language", default=STTBenchmarkConfig.language)
     run.add_argument("--dry-run", action="store_true")
     run.add_argument("--overwrite", action="store_true")
+    subcommands.add_parser(
+        "gpu-check", help="Inspect CTranslate2 CUDA visibility without loading Whisper."
+    )
+    compare = subcommands.add_parser(
+        "compare", help="Compare compatible saved benchmark reports without loading Whisper."
+    )
+    compare.add_argument("reports", nargs="+", type=Path)
+    compare.add_argument("--output", type=Path)
+    compare.add_argument("--overwrite", action="store_true")
     args = parser.parse_args(argv)
+
+    if args.command == "gpu-check":
+        print(format_gpu_preflight(collect_gpu_preflight()))
+        return
+    if args.command == "compare":
+        comparison = build_comparison(load_comparison_reports(args.reports))
+        if args.output:
+            write_report(comparison, args.output, overwrite=args.overwrite)
+        print(format_comparison(comparison))
+        return
 
     config = STTBenchmarkConfig(
         model=args.model,

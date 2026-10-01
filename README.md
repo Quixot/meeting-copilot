@@ -155,3 +155,36 @@ uv run meeting-copilot-stt-benchmark run \
 ```
 
 When ready to capture the current baseline manually, run the same command without --dry-run. The report records explicit model/decoding settings, raw and normalized hypotheses, WER/CER for speech, technical-term recall, silence/noise hallucinations, TranscriptQualityGate metrics, and timing/RTF. It refuses to overwrite an existing result unless --overwrite is supplied.
+
+### Model and GPU comparison
+
+Milestone 11B adds experiment tooling only. Live meetings remain on `base.en`, CPU, and INT8 until the evidence is reviewed. Before downloading or running a GPU candidate, inspect the CTranslate2 runtime without loading Whisper:
+
+```bash
+cd backend
+uv run meeting-copilot-stt-benchmark gpu-check
+```
+
+Proceed only if the output reports a CUDA device and `int8_float16` support. `base.en` on CUDA with `int8_float16` is the device/compute control; `small.en`, `distil-large-v3.5`, and `large-v3-turbo` are candidate models. Every run must retain English, beam size one, `condition_on_previous_text=false`, and `vad_filter=false`.
+
+Run models manually only after their cache is populated: a first named-model invocation can download files, so rerun it before treating timing as clean inference data. Example commands:
+
+```bash
+uv run meeting-copilot-stt-benchmark run --manifest data/stt_benchmark/manifest.jsonl --output data/stt_benchmark/results/base-en-cuda-int8-float16.json --model base.en --device cuda --compute-type int8_float16
+uv run meeting-copilot-stt-benchmark run --manifest data/stt_benchmark/manifest.jsonl --output data/stt_benchmark/results/small-en-cuda-int8-float16.json --model small.en --device cuda --compute-type int8_float16
+uv run meeting-copilot-stt-benchmark run --manifest data/stt_benchmark/manifest.jsonl --output data/stt_benchmark/results/distil-large-v3.5-cuda-int8-float16.json --model distil-large-v3.5 --device cuda --compute-type int8_float16
+uv run meeting-copilot-stt-benchmark run --manifest data/stt_benchmark/manifest.jsonl --output data/stt_benchmark/results/large-v3-turbo-cuda-int8-float16.json --model large-v3-turbo --device cuda --compute-type int8_float16
+```
+
+Compare saved reports without loading Whisper:
+
+```bash
+uv run meeting-copilot-stt-benchmark compare \
+  data/stt_benchmark/results/base-en-cpu-int8.json \
+  data/stt_benchmark/results/base-en-cuda-int8-float16.json \
+  data/stt_benchmark/results/small-en-cuda-int8-float16.json \
+  data/stt_benchmark/results/distil-large-v3.5-cuda-int8-float16.json \
+  data/stt_benchmark/results/large-v3-turbo-cuda-int8-float16.json
+```
+
+Comparison validates corpus sample IDs and fixed decoding settings, then reports separate metric deltas, category WER/CER, per-sample changes, technical-term changes, and raw noise hypotheses with Quality Gate decisions. It intentionally has no composite score or automatic winner.
