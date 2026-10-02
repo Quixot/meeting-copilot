@@ -16,6 +16,7 @@ from meeting_copilot_backend.speech_segmentation import (
     FRAME_BYTES,
     SAMPLE_RATE,
     SegmentationSettings,
+    SileroVADConfig,
     SpeechSegmenter,
     WebRtcSpeechDetector,
 )
@@ -115,16 +116,6 @@ def _append_completed_segment(
         return
     start_sample = max(0, end_sample - frame_count * 320)
     segments.append(VADSegment(start_sample, end_sample))
-
-
-@dataclass(frozen=True)
-class SileroVADConfig:
-    """One conservative, explicit CPU-only baseline; padding differs from WebRTC pre-roll."""
-
-    threshold: float = 0.5
-    min_speech_duration_ms: int = 160
-    min_silence_duration_ms: int = 300
-    speech_pad_ms: int = 100
 
 
 class SileroBenchmarkDetector:
@@ -335,3 +326,70 @@ def run_cli(manifest: Path, output: Path | None, overwrite: bool) -> str:
     if output is not None:
         write_vad_report(report, output, overwrite=overwrite)
     return format_vad_summary(report)
+
+
+def run_hard_negative_silero_check(
+    speech_paths: Sequence[Path],
+    noise_paths: Sequence[Path],
+    *,
+    detector: VADDetector | None = None,
+) -> dict[str, object]:
+    """Evaluate captured WebRTC-positive WAVs with only the configured Silero detector."""
+    if not speech_paths or not noise_paths:
+        raise ValueError("Hard-negative VAD check requires at least one speech and one noise WAV.")
+    selected_detector = detector or SileroBenchmarkDetector()
+    samples: list[dict[str, object]] = []
+    for expected_speech, paths in ((True, speech_paths), (False, noise_paths)):
+        for path in paths:
+            result = selected_detector.detect(load_diagnostic_wav(path))
+            samples.append(
+                {
+                    "path": str(path),
+                    "expected_speech": expected_speech,
+                    "webrtc_history": "passed",
+                    "silero": _result_report(result),
+                }
+            )
+    return {
+        "diagnostic_version": 1,
+        "detector": {"name": selected_detector.name, "config": selected_detector.configuration()},
+        "samples": samples,
+    }
+
+
+def load_diagnostic_wav(path: Path) -> bytes:
+    """Read an arbitrary captured WAV after validating the fixed production PCM format."""
+    try:
+        with wave.open(str(path), "rb") as audio_file:
+            if audio_file.getnchannels() != 1:
+                raise ValueError(f"Invalid diagnostic WAV {path}: expected mono audio.")
+            if audio_file.getsampwidth() != 2:
+                raise ValueError(f"Invalid diagnostic WAV {path}: expected signed 16-bit PCM.")
+            if audio_file.getframerate() != SAMPLE_RATE:
+                raise ValueError(f"Invalid diagnostic WAV {path}: expected 16000 Hz audio.")
+            if audio_file.getcomptype() != "NONE":
+                raise ValueError(f"Invalid diagnostic WAV {path}: expected uncompressed PCM.")
+            return audio_file.readframes(audio_file.getnframes())
+    except wave.Error as error:
+        raise ValueError(f"Invalid diagnostic WAV {path}: {error}") from error
+
+
+def format_hard_negative_silero_check(report: dict[str, object]) -> str:
+    """Format per-clip Silero outcomes without implying a production decision."""
+    samples = report.get("samples")
+    if not isinstance(samples, list):
+        raise ValueError("Invalid hard-negative VAD report.")
+    lines = ["Hard-negative Silero VAD check", ""]
+    for sample in samples:
+        silero = sample["silero"]
+        lines.extend(
+            (
+                f"{sample['path']}: expected_speech={sample['expected_speech']}",
+                f"  WebRTC history: {sample['webrtc_history']}",
+                f"  Silero: detected_speech={silero['detected_speech']} "
+                f"segment_count={silero['segment_count']} "
+                f"total_speech_seconds={silero['total_speech_seconds']:.3f} "
+                f"speech_ratio={silero['speech_ratio']:.3f}",
+            )
+        )
+    return "\n".join(lines)

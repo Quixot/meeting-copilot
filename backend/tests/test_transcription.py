@@ -1,4 +1,5 @@
 import asyncio
+import threading
 
 from meeting_copilot_backend.speech_segmentation import CompletedSpeechSegment
 from meeting_copilot_backend.transcription import (
@@ -58,3 +59,39 @@ def test_empty_transcript_is_ignored() -> None:
     backend = FakeBackend([BackendTranscription("", "en")])
 
     assert asyncio.run(TranscriptionService(backend).transcribe(segment("system"))) is None
+
+
+def test_warmup_and_transcription_share_one_serialized_backend_load() -> None:
+    class WarmableBackend:
+        def __init__(self) -> None:
+            self.load_calls = 0
+            self.loaded = False
+            self.load_started = threading.Event()
+            self.allow_load = threading.Event()
+
+        def load(self) -> None:
+            if self.loaded:
+                return
+            self.load_calls += 1
+            self.load_started.set()
+            self.allow_load.wait(timeout=1)
+            self.loaded = True
+
+        def transcribe(self, _segment: CompletedSpeechSegment) -> BackendTranscription:
+            self.load()
+            return BackendTranscription("Ready", "en")
+
+    backend = WarmableBackend()
+    service = TranscriptionService(backend)
+
+    async def run() -> None:
+        warmup = asyncio.create_task(service.warmup())
+        await asyncio.to_thread(backend.load_started.wait, 1)
+        transcription = asyncio.create_task(service.transcribe(segment("microphone")))
+        backend.allow_load.set()
+        await warmup
+        assert await transcription is not None
+
+    asyncio.run(run())
+
+    assert backend.load_calls == 1

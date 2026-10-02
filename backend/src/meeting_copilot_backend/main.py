@@ -1,6 +1,7 @@
 import asyncio
 import json
 import logging
+import os
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from uuid import UUID
@@ -18,7 +19,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from meeting_copilot_backend.audio_ingestion import AudioIngestor
+from meeting_copilot_backend.audio_ingestion import AudioIngestor, VADConfig
 from meeting_copilot_backend.context_retrieval import MeetingContextRetriever
 from meeting_copilot_backend.embeddings import EmbeddingService, SentenceTransformerEmbedder
 from meeting_copilot_backend.knowledge_config import KnowledgeConfig
@@ -31,8 +32,13 @@ from meeting_copilot_backend.retrieval import RetrievalService
 from meeting_copilot_backend.skill_schemas import SkillDetailResponse, SkillResponse
 from meeting_copilot_backend.skills import DuplicateSkillError, SkillService, resolve_skills
 from meeting_copilot_backend.speech_segmentation import CompletedSpeechSegment
+from meeting_copilot_backend.stt_debug import debug_capture_from_environment
 from meeting_copilot_backend.transcript_quality import TranscriptQualityGate
-from meeting_copilot_backend.transcription import FasterWhisperBackend, TranscriptionService
+from meeting_copilot_backend.transcription import (
+    FasterWhisperBackend,
+    TranscriptionConfig,
+    TranscriptionService,
+)
 
 logger = logging.getLogger(__name__)
 context_logger = logging.getLogger("meeting_copilot_backend.context")
@@ -111,6 +117,41 @@ async def stop_embedding_warmup(application: FastAPI) -> None:
         pass
 
 
+async def _run_transcription_warmup(service: TranscriptionService) -> None:
+    try:
+        logger.info("STT warmup started")
+        await service.warmup()
+        logger.info("STT warmup completed")
+    except asyncio.CancelledError:
+        raise
+    except Exception:
+        logger.exception("STT warmup failed; later transcription can retry.")
+
+
+def schedule_transcription_warmup(
+    application: FastAPI,
+    service: TranscriptionService,
+    *,
+    enabled: bool,
+) -> asyncio.Task[None] | None:
+    if not enabled:
+        return None
+    task = asyncio.create_task(_run_transcription_warmup(service))
+    application.state.transcription_warmup_task = task
+    return task
+
+
+async def stop_transcription_warmup(application: FastAPI) -> None:
+    task: asyncio.Task[None] | None = getattr(application.state, "transcription_warmup_task", None)
+    if task is None or task.done():
+        return
+    task.cancel()
+    try:
+        await task
+    except asyncio.CancelledError:
+        pass
+
+
 @asynccontextmanager
 async def lifespan(application: FastAPI) -> AsyncIterator[None]:
     schedule_embedding_warmup(
@@ -118,15 +159,34 @@ async def lifespan(application: FastAPI) -> AsyncIterator[None]:
         embedding_service,
         enabled=knowledge_config.embedding_warmup_on_startup,
     )
+    schedule_transcription_warmup(
+        application,
+        transcription_service,
+        enabled=transcription_warmup_on_startup,
+    )
     try:
         yield
     finally:
         await stop_embedding_warmup(application)
+        await stop_transcription_warmup(application)
 
 
 configure_development_logging()
 knowledge_config = KnowledgeConfig()
-transcription_service = TranscriptionService(FasterWhisperBackend())
+transcription_config = TranscriptionConfig.from_environment()
+transcription_warmup_on_startup = os.getenv(
+    "STT_WARMUP_ON_STARTUP", "false"
+).strip().casefold() in {
+    "1",
+    "true",
+    "yes",
+    "on",
+}
+transcription_service = TranscriptionService(
+    FasterWhisperBackend(transcription_config),
+    debug_capture=debug_capture_from_environment(),
+)
+vad_config = VADConfig.from_environment()
 transcript_quality_gate = TranscriptQualityGate()
 embedding_service = EmbeddingService(SentenceTransformerEmbedder(knowledge_config))
 knowledge_service = DocumentIngestionService(embedding_service)
@@ -218,7 +278,7 @@ async def health() -> dict[str, str]:
 
 @app.websocket("/ws")
 async def websocket_endpoint(websocket: WebSocket) -> None:
-    ingestor = AudioIngestor()
+    ingestor = AudioIngestor(vad_config=vad_config)
     context_retriever: MeetingContextRetriever | None = None
     meeting_session_id: str | None = None
     pending: set[asyncio.Task[None]] = set()
@@ -231,13 +291,18 @@ async def websocket_endpoint(websocket: WebSocket) -> None:
                 break
             if "text" in message and message["text"] is not None:
                 raw_control = message["text"]
-                is_streaming = await handle_control_message(
-                    websocket, raw_control, ingestor, is_streaming
-                )
                 try:
                     control = json.loads(raw_control)
                 except json.JSONDecodeError:
                     control = {}
+                final_segment = None
+                source_before_stop = None
+                if isinstance(control, dict) and control.get("type") == "audio.stop":
+                    source_before_stop = ingestor.source
+                    final_segment = ingestor.finalize().completed_segment
+                is_streaming = await handle_control_message(
+                    websocket, raw_control, ingestor, is_streaming
+                )
                 if (
                     isinstance(control, dict)
                     and control.get("type") == "audio.start"
@@ -284,8 +349,19 @@ async def websocket_endpoint(websocket: WebSocket) -> None:
                                     }
                                 )
                 if isinstance(control, dict) and control.get("type") == "audio.stop":
+                    if final_segment is not None and context_retriever is not None:
+                        task = await create_transcript_task(
+                            websocket,
+                            ingestor,
+                            final_segment,
+                            context_retriever,
+                            meeting_session_id,
+                        )
+                        if task is not None:
+                            pending.add(task)
+                            task.add_done_callback(pending.discard)
                     await meeting_sessions.deactivate(
-                        meeting_session_id, ingestor.source, websocket
+                        meeting_session_id, source_before_stop, websocket
                     )
                     context_retriever = None
                 continue
@@ -294,8 +370,8 @@ async def websocket_endpoint(websocket: WebSocket) -> None:
                     await send_audio_error(websocket, "Audio frame received before audio.start.")
                     continue
                 try:
-                    result = ingestor.ingest(message["bytes"])
-                except ValueError as error:
+                    result = await ingestor.ingest_async(message["bytes"])
+                except (RuntimeError, ValueError) as error:
                     await send_audio_error(websocket, str(error))
                     continue
                 await websocket.send_json(
@@ -308,11 +384,16 @@ async def websocket_endpoint(websocket: WebSocket) -> None:
                     await websocket.send_json(payload)
                 segment = result.segmentation.completed_segment
                 if segment is not None and context_retriever is not None:
-                    task = asyncio.create_task(
-                        emit_transcript(websocket, segment, context_retriever, meeting_session_id)
+                    task = await create_transcript_task(
+                        websocket,
+                        ingestor,
+                        segment,
+                        context_retriever,
+                        meeting_session_id,
                     )
-                    pending.add(task)
-                    task.add_done_callback(pending.discard)
+                    if task is not None:
+                        pending.add(task)
+                        task.add_done_callback(pending.discard)
     except WebSocketDisconnect:
         pass
     finally:
@@ -414,6 +495,35 @@ async def emit_transcript(
             )
         except RuntimeError:
             pass
+
+
+async def create_transcript_task(
+    websocket: WebSocket,
+    ingestor: AudioIngestor,
+    segment: CompletedSpeechSegment,
+    context_retriever: MeetingContextRetriever,
+    meeting_session_id: str | None,
+) -> asyncio.Task[None] | None:
+    """Validate a completed candidate before scheduling its unchanged PCM for STT."""
+    try:
+        accepted = await ingestor.validate_segment_async(segment)
+    except RuntimeError:
+        logger.exception("VAD hybrid validation failed for %s audio.", segment.source)
+        await send_audio_error(
+            websocket,
+            "Silero validation failed; future speech segments will continue.",
+        )
+        return None
+    if not accepted:
+        logger.debug(
+            "VAD hybrid rejected completed segment source=%s audio_ms=%s",
+            segment.source,
+            segment.duration_ms,
+        )
+        return None
+    return asyncio.create_task(
+        emit_transcript(websocket, segment, context_retriever, meeting_session_id)
+    )
 
 
 async def handle_control_message(

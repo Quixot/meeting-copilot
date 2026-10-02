@@ -47,6 +47,47 @@ This does not delete or modify an existing project-local `.venv`; it simply dire
 
 Check the HTTP service at `http://127.0.0.1:8765/health`. The WebSocket endpoint is `ws://127.0.0.1:8765/ws`.
 
+## One-command local startup
+
+`scripts/run-local.sh` starts the full local backend development environment from WSL2. It deliberately does not start Docker Desktop or LM Studio: those are external desktop applications whose lifecycle remains under your control.
+
+### One-time setup
+
+Create the backend virtual environment on the native WSL filesystem with the Python version pinned in the repository root, then install the optional GPU dependencies once:
+
+```bash
+cd /mnt/c/dev/meeting-copilot
+export UV_PROJECT_ENVIRONMENT="$HOME/.venvs/meeting-copilot-backend"
+pyenv shell "$(tr -d '[:space:]' < .python-version)"
+uv venv --python "$(pyenv which python)" "$UV_PROJECT_ENVIRONMENT"
+(cd backend && uv sync --extra gpu)
+cp .env.local.example .env.local
+```
+
+`.env.local` is a trusted, shell-compatible local configuration file sourced by the launcher. It is ignored by Git. Configuration precedence is: already exported environment variables, then `.env.local`, then launcher defaults. Do not add secrets or a dynamic WSL gateway IP to the tracked example file.
+
+The launcher never runs `uv sync`, creates a virtual environment, resets a database, or runs Alembic migrations. Run migrations separately when needed:
+
+```bash
+cd backend
+uv run alembic upgrade head
+```
+
+### After a reboot
+
+1. Start Docker Desktop.
+2. Start LM Studio, load `openai/gpt-oss-20b`, and enable its API server / Serve on Local Network.
+3. In WSL2, run:
+
+   ```bash
+   cd /mnt/c/dev/meeting-copilot
+   ./scripts/run-local.sh
+   ```
+
+The launcher verifies Docker, starts the existing project containers with `docker compose up -d`, checks Python `3.13.9`, derives the current WSL gateway only when `SUGGESTION_BASE_URL` is unset, verifies the LM Studio model, and runs the CUDA preflight for the default `STT_PROFILE=cuda`. It then delegates GPU startup to `backend/scripts/run-backend-gpu.sh`. Set `STT_PROFILE=cpu` to skip the CUDA preflight and run the normal backend command.
+
+The local-launcher defaults are `SUGGESTION_PROVIDER=openai_compatible`, `SUGGESTION_MODEL=openai/gpt-oss-20b`, `SUGGESTION_TIMEOUT_SECONDS=20`, `STT_PROFILE=cuda`, `VAD_PROVIDER=hybrid`, and `STT_WARMUP_ON_STARTUP=true`. In hybrid mode, WebRTC owns streaming boundaries and Silero validates completed candidates. `STT_HOTWORDS` remains unset. These are launcher-only defaults; the backend's portable/test defaults remain the fake suggestion provider, CPU STT, and WebRTC VAD.
+
 ## Run the desktop app
 
 From a Windows PowerShell terminal:
@@ -62,6 +103,8 @@ If Codex is running in WSL2, invoke the native Windows environment explicitly:
 ```bash
 powershell.exe -NoProfile -Command "Set-Location 'C:\dev\meeting-copilot\desktop'; npm install; npm run dev"
 ```
+
+After the Windows desktop dependencies have been installed, you can instead double-click or run `C:\dev\meeting-copilot\scripts\run-desktop.cmd`. The helper only changes to `desktop` and runs `npm.cmd run dev`; it never starts the WSL backend, Docker Desktop, or LM Studio.
 
 The desktop uses `http://127.0.0.1:8765` as its shared backend base URL by default; WebSocket connections derive `ws://127.0.0.1:8765/ws` from it and automatically displays either **Backend connected** or **Backend disconnected**.
 
@@ -210,3 +253,116 @@ Existing STT result JSON can be inspected without loading Whisper to compare rec
 uv run meeting-copilot-stt-benchmark no-speech-analysis \
   data/stt_benchmark/results/base-en-cpu-int8.json
 ```
+
+### Live transcription profiles
+
+The portable default is `STT_PROFILE=cpu` with `VAD_PROVIDER=webrtc`: `base.en` on CPU with INT8 and the existing mode-3 WebRTC segmentation. The benchmark-selected high-quality local profile is enabled only with `STT_PROFILE=cuda` and `VAD_PROVIDER=hybrid`, selecting `distil-large-v3.5` on CUDA with `int8_float16`. Hybrid keeps WebRTC's proven low-latency boundaries and passes each completed candidate unchanged to the explicitly configured CPU-only Silero validator. No hardware or provider fallback is automatic. Both retain English, beam size one, `condition_on_previous_text=false`, and faster-whisper `vad_filter=false`.
+
+Run backend commands in WSL2 with the virtual environment on the native Linux filesystem:
+
+```bash
+export UV_PROJECT_ENVIRONMENT="$HOME/.venvs/meeting-copilot-backend"
+```
+
+For portable development:
+
+```bash
+cd backend
+STT_PROFILE=cpu VAD_PROVIDER=webrtc uv run uvicorn meeting_copilot_backend.main:app --app-dir src --reload --host 0.0.0.0 --port 8765
+```
+
+For the CUDA profile, first inspect CTranslate2 with `uv run meeting-copilot-stt-benchmark gpu-check`. Install the optional project GPU dependencies in the local environment when needed (`uv sync --extra gpu`), then use the launcher, which discovers the installed NVIDIA package library directories before Python starts:
+
+```bash
+cd backend
+STT_PROFILE=cuda VAD_PROVIDER=hybrid STT_WARMUP_ON_STARTUP=true ./scripts/run-backend-gpu.sh
+```
+
+The first use of `distil-large-v3.5` may download the model through normal faster-whisper caching; do that deliberately and restart once cached before evaluating startup timing. The warmup task loads the same locked backend as real transcription without delaying FastAPI readiness. It logs configuration and readiness timing, and an invalid CUDA runtime fails clearly rather than silently switching to CPU.
+
+The benchmark decision favors `distil-large-v3.5` for this engineering workload: technical-term recall improved from 56.2% to 81.2%, WER from 26% to 14%, and median RTF remained about 0.03. `large-v3-turbo` had slightly lower WER but lower technical-term recall. This is a workload-specific choice, not a universal model ranking. `no_speech_prob` remains diagnostic-only and TranscriptQualityGate remains the reasoning boundary.
+
+The initial 29-clip VAD benchmark did not justify a detector change because WebRTC and Silero both achieved full recall and noise rejection. Later live E2E captured five genuine WebRTC-positive noise segments transcribed as “you.” The evaluated Silero configuration rejected all five while accepting the three paired real-speech captures. A pure streaming Silero boundary path then reintroduced false transcripts after its timing was reduced. The high-quality local profile therefore uses `VAD_PROVIDER=hybrid`: WebRTC keeps the established boundary behavior and Silero validates each completed candidate. WebRTC remains the portable default and pure `silero` remains an explicit experimental option.
+
+Hybrid mode retains WebRTC's bounded streaming segmentation per source: 200 ms pre-roll, 160 ms confirmation, and 300 ms hangover. Once WebRTC completes a candidate, the CPU-only Silero validator runs over the full original PCM segment with threshold 0.5, minimum speech 160 ms, minimum silence 300 ms, and 100 ms padding. It returns only a yes/no result: accepted candidates are passed byte-for-byte to STT and rejected candidates never invoke Whisper. Validation adds only its wall-clock compute time after the established WebRTC boundary; it never trims or reconstructs phrase boundaries.
+
+`STT_HOTWORDS` is an optional explicit faster-whisper argument. The experiments improved some terms but not all, so it is empty by default and never derived automatically from Knowledge Base documents, Skills, transcripts, or repository content. For a controlled local experiment only:
+
+```bash
+export STT_HOTWORDS="FastAPI PostgreSQL SQLite Alembic SQLAlchemy asyncpg asyncio pgvector WebSocket"
+```
+
+The setting changes neither beam size, temperature, VAD provider, nor an `initial_prompt`.
+
+### Live STT diagnostic capture
+
+When investigating a live-transcription discrepancy, opt in to saving the exact finalized VAD segment passed to faster-whisper. This diagnostic mode is disabled unless `STT_DEBUG_CAPTURE_DIR` is non-empty. Captured WAV files can contain private meeting speech: inspect only what is needed and delete the directory after debugging. The default local directory is ignored by Git.
+
+```bash
+cd /mnt/c/dev/meeting-copilot
+export STT_DEBUG_CAPTURE_DIR="$PWD/backend/data/stt_debug"
+./scripts/run-local.sh
+```
+
+Start Electron separately on Windows with `C:\dev\meeting-copilot\scripts\run-desktop.cmd`. Speak these controlled phrases, then leave 10–20 seconds of ordinary background noise:
+
+```text
+PostgreSQL.
+Use PostgreSQL.
+The FastAPI backend owns transaction orchestration.
+Alembic migrations must target an explicitly configured database.
+Use PostgreSQL, not SQLite.
+We should keep database migrations separate from application startup.
+```
+
+After stopping the meeting and backend, list artifacts without exposing their audio contents:
+
+```bash
+find backend/data/stt_debug -maxdepth 1 -type f -printf '%f\n'
+```
+
+Replay one captured WAV with the active production STT configuration (model, device, compute type, decoding options) but without VAD, retrieval, database, Electron, or LM Studio:
+
+```bash
+cd backend
+uv run meeting-copilot-stt-debug replay data/stt_debug/<captured-file>.wav
+```
+
+Each artifact is mono, 16 kHz, signed 16-bit little-endian PCM in a WAV container. The capture occurs before transcription and writes the original concatenated PCM bytes without resampling, normalization, filtering, gain changes, or further trimming. If the saved WAV sounds clipped or incomplete, investigate capture/resampling/VAD segmentation. If it sounds good but replay produces the same bad transcript, investigate STT/model vocabulary behavior. If replay is materially better, compare the live and replay STT configuration or state. A capture-write failure only logs a warning and never stops transcription.
+
+### Hard-negative VAD and terminology experiments
+
+The following commands are offline diagnostics only. They do not change live WebRTC VAD, the production STT configuration, the Transcript Quality Gate, or apply a `no_speech_prob` threshold.
+
+Run the configured CPU-only Silero detector against the three known speech captures and five WebRTC-positive noise captures. Each result reports the known WebRTC history plus Silero `detected_speech`, segment count, total speech duration, and speech ratio:
+
+```bash
+cd backend
+DEBUG_DIR=data/stt_debug
+uv run meeting-copilot-stt-benchmark vad-hard-negative \
+  --speech \
+    "$DEBUG_DIR"/*_microphone_000001.wav \
+    "$DEBUG_DIR"/*_microphone_000002.wav \
+    "$DEBUG_DIR"/*_microphone_000003.wav \
+  --noise \
+    "$DEBUG_DIR"/*_microphone_000004.wav \
+    "$DEBUG_DIR"/*_microphone_000005.wav \
+    "$DEBUG_DIR"/*_microphone_000006.wav \
+    "$DEBUG_DIR"/*_microphone_000007.wav \
+    "$DEBUG_DIR"/*_microphone_000008.wav
+```
+
+Compare one captured terminology clip with and without explicit experimental hotwords. CUDA replay uses the existing runtime wrapper so the same NVIDIA-library discovery is used as normal GPU startup:
+
+```bash
+cd backend
+DEBUG_DIR=data/stt_debug
+STT_PROFILE=cuda ./scripts/run-backend-gpu.sh -- \
+  meeting-copilot-stt-debug replay "$DEBUG_DIR"/*_microphone_000003.wav
+
+STT_PROFILE=cuda ./scripts/run-backend-gpu.sh -- \
+  meeting-copilot-stt-debug replay "$DEBUG_DIR"/*_microphone_000003.wav \
+  --hotwords "FastAPI PostgreSQL SQLite Alembic SQLAlchemy asyncpg asyncio pgvector WebSocket"
+```
+
+Optionally repeat the second command for captures `000001` and `000002`. The replay prints the resolved STT configuration, hotwords, hypothesis, diagnostics, and latency. Hotwords are sent only to this explicit replay invocation; they are not an `initial_prompt` and are never enabled in live meetings. Retain the terminal output for the baseline and hotword replay, the Silero per-file report, and the captured-file names. Share WAV files only through an appropriate private channel and with participant consent.

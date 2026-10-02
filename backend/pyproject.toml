@@ -22,10 +22,17 @@ dependencies = [
     "pyyaml>=6.0,<7.0",
 ]
 
+[project.optional-dependencies]
+gpu = [
+    "nvidia-cublas-cu12>=12,<13",
+    "nvidia-cudnn-cu12>=9,<10",
+]
+
 [project.scripts]
 meeting-copilot-eval = "meeting_copilot_backend.suggestion_eval:main"
 meeting-copilot-models = "meeting_copilot_backend.models_cli:main"
 meeting-copilot-stt-benchmark = "meeting_copilot_backend.stt_benchmark:main"
+meeting-copilot-stt-debug = "meeting_copilot_backend.stt_debug:main"
 
 [dependency-groups]
 dev = [

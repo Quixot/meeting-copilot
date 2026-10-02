@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 from collections import deque
 from dataclasses import dataclass
 from typing import Protocol
@@ -11,6 +12,8 @@ import webrtcvad
 FRAME_DURATION_MS = 20
 SAMPLE_RATE = 16_000
 FRAME_BYTES = SAMPLE_RATE * FRAME_DURATION_MS // 1_000 * 2
+
+logger = logging.getLogger("meeting_copilot_backend.audio")
 
 
 class SpeechDetector(Protocol):
@@ -40,6 +43,16 @@ class SegmentationSettings:
     def __post_init__(self) -> None:
         if any(value <= 0 or value % FRAME_DURATION_MS for value in self.__dict__.values()):
             raise ValueError("Segmentation timings must be positive multiples of 20 ms.")
+
+
+@dataclass(frozen=True)
+class SileroVADConfig:
+    """The explicit Silero settings evaluated by the offline VAD benchmark."""
+
+    threshold: float = 0.5
+    min_speech_duration_ms: int = 160
+    min_silence_duration_ms: int = 300
+    speech_pad_ms: int = 100
 
 
 @dataclass(frozen=True)
@@ -136,6 +149,77 @@ class SpeechSegmenter:
         self._segment_frames = []
         self._speech_started_frame = self._last_speech_frame = None
         self._silence_frames = 0
+        return SegmentationResult(
+            (SpeechEvent("speech.ended", self._source, duration_ms),), segment
+        )
+
+
+class SileroSpeechSegmenter:
+    """Create segments from Silero decisions without a second VAD timing layer.
+
+    Silero's batch adapter can report a positive decision only after several
+    input frames have arrived. The raw pre-roll therefore stores original PCM,
+    rather than frames that Silero has already classified as speech.
+    """
+
+    def __init__(
+        self,
+        source: str,
+        detector: SpeechDetector,
+        settings: SegmentationSettings = SegmentationSettings(),
+    ) -> None:
+        self._source, self._detector = source, detector
+        self._pre_roll = deque[bytes](maxlen=settings.pre_roll_ms // FRAME_DURATION_MS)
+        self._segment_frames: list[bytes] = []
+        self._speech_started_frame: int | None = None
+        self._last_speech_frame: int | None = None
+        self._frame_number = 0
+
+    @property
+    def is_speaking(self) -> bool:
+        return self._speech_started_frame is not None
+
+    def process(self, frame: bytes) -> SegmentationResult:
+        self._frame_number += 1
+        voiced = self._detector.is_speech(frame)
+        self._pre_roll.append(frame)
+        if not self.is_speaking:
+            if not voiced:
+                return SegmentationResult()
+            self._speech_started_frame = self._last_speech_frame = self._frame_number
+            self._segment_frames = list(self._pre_roll)
+            logger.debug("VAD=silero speech started source=%s", self._source)
+            return SegmentationResult((SpeechEvent("speech.started", self._source),))
+
+        self._segment_frames.append(frame)
+        if voiced:
+            self._last_speech_frame = self._frame_number
+            return SegmentationResult()
+        return self._complete()
+
+    def finalize(self) -> SegmentationResult:
+        """Flush active Silero speech when a source ends."""
+        if not self.is_speaking:
+            return SegmentationResult()
+        return self._complete()
+
+    def reset(self) -> None:
+        self._pre_roll.clear()
+        self._segment_frames.clear()
+        self._speech_started_frame = self._last_speech_frame = None
+        self._frame_number = 0
+
+    def _complete(self) -> SegmentationResult:
+        assert self._speech_started_frame is not None and self._last_speech_frame is not None
+        duration_ms = (self._last_speech_frame - self._speech_started_frame + 1) * FRAME_DURATION_MS
+        segment = CompletedSpeechSegment(self._source, tuple(self._segment_frames), duration_ms)
+        self._segment_frames = []
+        self._speech_started_frame = self._last_speech_frame = None
+        logger.debug(
+            "VAD=silero speech ended source=%s segment_duration_ms=%s",
+            self._source,
+            duration_ms,
+        )
         return SegmentationResult(
             (SpeechEvent("speech.ended", self._source, duration_ms),), segment
         )

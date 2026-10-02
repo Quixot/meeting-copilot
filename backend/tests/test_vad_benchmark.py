@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import wave
 from pathlib import Path
 
 import pytest
@@ -15,6 +16,9 @@ from meeting_copilot_backend.vad_benchmark import (
     VADSegment,
     WebRtcBenchmarkDetector,
     aggregate_vad_metrics,
+    format_hard_negative_silero_check,
+    load_diagnostic_wav,
+    run_hard_negative_silero_check,
     write_vad_report,
 )
 
@@ -120,7 +124,7 @@ def test_vad_aggregate_keeps_short_speech_misses_separate_from_noise_rejection()
     assert aggregate["false_positive_noise_clips"] == 0
 
 
-@pytest.mark.parametrize("command", ["vad-compare"])
+@pytest.mark.parametrize("command", ["vad-compare", "vad-hard-negative"])
 def test_vad_compare_cli_exposes_help_without_loading_models(command: str) -> None:
     with pytest.raises(SystemExit, match="0"):
         main([command, "--help"])
@@ -175,3 +179,47 @@ def test_vad_report_refuses_overwrite_without_explicit_flag(tmp_path: Path) -> N
 
     write_vad_report({"benchmark_version": 2}, output, overwrite=True)
     assert json.loads(output.read_text())["benchmark_version"] == 2
+
+
+def test_hard_negative_check_reports_expected_speech_and_noise_from_arbitrary_wavs(
+    tmp_path: Path,
+) -> None:
+    speech = tmp_path / "000001_microphone.wav"
+    noise = tmp_path / "000004_microphone.wav"
+    for path, pcm in ((speech, bytes([1]) * 640), (noise, bytes(640))):
+        with wave.open(str(path), "wb") as audio_file:
+            audio_file.setnchannels(1)
+            audio_file.setsampwidth(2)
+            audio_file.setframerate(16_000)
+            audio_file.writeframes(pcm)
+
+    class FakeSilero:
+        name = "silero"
+
+        def configuration(self) -> dict[str, object]:
+            return {"fixture": True}
+
+        def detect(self, pcm: bytes) -> VADResult:
+            if pcm == bytes([1]) * 640:
+                return VADResult((VADSegment(0, 320),), 0.02, 1)
+            return VADResult((), 0.02, 1)
+
+    report = run_hard_negative_silero_check([speech], [noise], detector=FakeSilero())
+
+    assert [sample["expected_speech"] for sample in report["samples"]] == [True, False]
+    assert all(sample["webrtc_history"] == "passed" for sample in report["samples"])
+    assert report["samples"][0]["silero"]["detected_speech"] is True
+    assert report["samples"][1]["silero"]["detected_speech"] is False
+    assert "WebRTC history: passed" in format_hard_negative_silero_check(report)
+
+
+def test_hard_negative_check_rejects_non_production_wav_format(tmp_path: Path) -> None:
+    invalid = tmp_path / "wrong-rate.wav"
+    with wave.open(str(invalid), "wb") as audio_file:
+        audio_file.setnchannels(1)
+        audio_file.setsampwidth(2)
+        audio_file.setframerate(44_100)
+        audio_file.writeframes(bytes(640))
+
+    with pytest.raises(ValueError, match="expected 16000 Hz"):
+        load_diagnostic_wav(invalid)

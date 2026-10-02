@@ -1108,6 +1108,24 @@ def main(argv: list[str] | None = None) -> None:
     vad_compare.add_argument("--manifest", required=True, type=Path)
     vad_compare.add_argument("--output", type=Path)
     vad_compare.add_argument("--overwrite", action="store_true")
+    hard_negative_vad = subcommands.add_parser(
+        "vad-hard-negative",
+        help="Run configured Silero VAD against captured WebRTC-positive speech and noise WAVs.",
+    )
+    hard_negative_vad.add_argument(
+        "--speech",
+        required=True,
+        nargs="+",
+        type=Path,
+        help="Captured WAVs known to contain speech.",
+    )
+    hard_negative_vad.add_argument(
+        "--noise",
+        required=True,
+        nargs="+",
+        type=Path,
+        help="Captured WebRTC-positive WAVs expected to be noise.",
+    )
     no_speech = subcommands.add_parser(
         "no-speech-analysis",
         help="Analyze existing Whisper no_speech_prob fields without loading Whisper.",
@@ -1128,6 +1146,15 @@ def main(argv: list[str] | None = None) -> None:
         from meeting_copilot_backend.vad_benchmark import run_cli
 
         print(run_cli(args.manifest, args.output, args.overwrite))
+        return
+    if args.command == "vad-hard-negative":
+        from meeting_copilot_backend.vad_benchmark import (
+            format_hard_negative_silero_check,
+            run_hard_negative_silero_check,
+        )
+
+        report = run_hard_negative_silero_check(args.speech, args.noise)
+        print(format_hard_negative_silero_check(report))
         return
     if args.command == "no-speech-analysis":
         print(format_no_speech_analysis(analyze_no_speech_prob(load_benchmark_report(args.report))))
