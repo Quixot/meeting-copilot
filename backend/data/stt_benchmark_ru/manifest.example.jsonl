@@ -1,0 +1,11 @@
+{"id":"ru_1","audio":"wav/ru_1.wav","category":"ru","reference":"Сегодня мы обсудим архитектуру нового сервиса.","expected_speech":true,"expected_for_reasoning":true,"technical_terms":[]}
+{"id":"ru_2","audio":"wav/ru_2.wav","category":"ru","reference":"Нужно проверить соединение с базой данных.","expected_speech":true,"expected_for_reasoning":true,"technical_terms":[]}
+{"id":"ru_3","audio":"wav/ru_3.wav","category":"ru","reference":"Я думаю, что эту задачу лучше перенести на следующую неделю.","expected_speech":true,"expected_for_reasoning":true,"technical_terms":[]}
+{"id":"ru_it_1","audio":"wav/ru_it_1.wav","category":"ru_it","reference":"Бэкенд написан на FastAPI и использует PostgreSQL.","expected_speech":true,"expected_for_reasoning":true,"technical_terms":["FastAPI","PostgreSQL"]}
+{"id":"ru_it_2","audio":"wav/ru_it_2.wav","category":"ru_it","reference":"Миграции Alembic должны запускаться отдельно от приложения.","expected_speech":true,"expected_for_reasoning":true,"technical_terms":["Alembic"]}
+{"id":"ru_it_3","audio":"wav/ru_it_3.wav","category":"ru_it","reference":"SQLAlchemy работает через asyncpg.","expected_speech":true,"expected_for_reasoning":true,"technical_terms":["SQLAlchemy","asyncpg"]}
+{"id":"ru_it_4","audio":"wav/ru_it_4.wav","category":"ru_it","reference":"Для поиска мы используем pgvector.","expected_speech":true,"expected_for_reasoning":true,"technical_terms":["pgvector"]}
+{"id":"ru_code_1","audio":"wav/ru_code_1.wav","category":"ru_code","reference":"Давайте вынесем этот endpoint в отдельный service.","expected_speech":true,"expected_for_reasoning":true,"technical_terms":["endpoint","service"]}
+{"id":"ru_code_2","audio":"wav/ru_code_2.wav","category":"ru_code","reference":"Для этой задачи лучше использовать PostgreSQL, а не SQLite.","expected_speech":true,"expected_for_reasoning":true,"technical_terms":["PostgreSQL","SQLite"]}
+{"id":"ru_code_3","audio":"wav/ru_code_3.wav","category":"ru_code","reference":"FastAPI backend должен создавать background task.","expected_speech":true,"expected_for_reasoning":true,"technical_terms":["FastAPI","backend","background task"]}
+{"id":"ru_code_4","audio":"wav/ru_code_4.wav","category":"ru_code","reference":"Нужно обновить Docker Compose и перезапустить backend.","expected_speech":true,"expected_for_reasoning":true,"technical_terms":["Docker Compose","backend"]}

@@ -58,6 +58,7 @@ class STTBenchmarkConfig:
     beam_size: int = TranscriptionConfig.beam_size
     vad_filter: bool = TranscriptionConfig.vad_filter
     condition_on_previous_text: bool = TranscriptionConfig.condition_on_previous_text
+    hotwords: str | None = None
 
     def transcription_config(self) -> TranscriptionConfig:
         return TranscriptionConfig(
@@ -68,6 +69,7 @@ class STTBenchmarkConfig:
             beam_size=self.beam_size,
             vad_filter=self.vad_filter,
             condition_on_previous_text=self.condition_on_previous_text,
+            hotwords=self.hotwords,
         )
 
 
@@ -353,8 +355,8 @@ def load_pcm_segment(sample: BenchmarkSample) -> tuple[CompletedSpeechSegment, f
 
 
 def normalize_metric_text(text: str) -> str:
-    """NFKC/casefold text, remove ordinary punctuation, then collapse whitespace."""
-    normalized = unicodedata.normalize("NFKC", text).casefold()
+    """NFKC/casefold, equate Russian ё/е, remove punctuation and collapse spaces."""
+    normalized = unicodedata.normalize("NFKC", text).casefold().replace("ё", "е")
     normalized = _METRIC_TOKEN_PATTERN.sub(" ", normalized)
     return " ".join(normalized.split())
 
@@ -480,6 +482,13 @@ class STTBenchmarkRunner:
                 ),
             },
             "aggregate": aggregate,
+            "category_metrics": {
+                category: aggregate_metrics(
+                    [sample for sample in sample_reports if sample["category"] == category],
+                    model_load_ms,
+                )
+                for category in sorted({sample.category for sample in corpus.samples})
+            },
             "samples": sample_reports,
         }
 
@@ -698,9 +707,50 @@ def validate_comparable_reports(reports: Sequence[dict[str, object]]) -> None:
                 raise ValueError(f"Report {index}: config.{field} differs from the baseline.")
 
 
-def build_comparison(reports: Sequence[dict[str, object]]) -> dict[str, object]:
+def validate_hotword_ab_reports(reports: Sequence[dict[str, object]]) -> None:
+    """Require a baseline and candidate differing only in explicit hotwords."""
+    validate_comparable_reports(reports)
+    if len(reports) != 2:
+        raise ValueError("Hotword A/B requires exactly two reports: baseline, then hotwords.")
+    baseline, candidate = reports
+    baseline_config = _report_mapping(baseline, "config")
+    candidate_config = _report_mapping(candidate, "config")
+    if baseline_config.get("hotwords"):
+        raise ValueError("Hotword A/B baseline must have no hotwords.")
+    if not candidate_config.get("hotwords"):
+        raise ValueError("Hotword A/B candidate must specify hotwords.")
+    baseline_settings = {key: value for key, value in baseline_config.items() if key != "hotwords"}
+    candidate_settings = {
+        key: value for key, value in candidate_config.items() if key != "hotwords"
+    }
+    if baseline_settings != candidate_settings:
+        raise ValueError("Hotword A/B inference configuration must differ only in hotwords.")
+    candidate_samples = _samples_by_id(candidate)
+    fields = (
+        "reference",
+        "normalized_reference",
+        "category",
+        "source",
+        "expected_speech",
+        "expected_for_reasoning",
+        "audio_duration_seconds",
+    )
+    for sample in _report_samples(baseline):
+        other = candidate_samples[sample["sample_id"]]
+        for field in fields:
+            if sample.get(field) != other.get(field):
+                raise ValueError(f"Hotword A/B sample {sample['sample_id']}: {field} differs.")
+        if list(_technical_terms_by_name(sample)) != list(_technical_terms_by_name(other)):
+            raise ValueError(f"Hotword A/B sample {sample['sample_id']}: expected terms differ.")
+
+
+def build_comparison(
+    reports: Sequence[dict[str, object]], *, hotword_ab: bool = False
+) -> dict[str, object]:
     """Build deterministic aggregate and per-sample deltas from compatible reports."""
     validate_comparable_reports(reports)
+    if hotword_ab:
+        validate_hotword_ab_reports(reports)
     baseline = reports[0]
     configurations = [_configuration_summary(report) for report in reports]
     baseline_samples = _samples_by_id(baseline)
@@ -710,6 +760,8 @@ def build_comparison(reports: Sequence[dict[str, object]]) -> dict[str, object]:
     return {
         "benchmark_version": baseline["benchmark_version"],
         "baseline": configurations[0],
+        "baseline_category_metrics": _category_metrics(baseline),
+        "experiment": "hotword_ab" if hotword_ab else "comparison",
         "configurations": configurations,
         "comparisons": comparisons,
     }
@@ -763,9 +815,28 @@ def _numeric_delta(candidate: object, baseline: object) -> float | None:
 def _sample_delta(baseline: dict[str, object], candidate: dict[str, object]) -> dict[str, object]:
     baseline_wer = _error_rate(baseline.get("wer"))
     candidate_wer = _error_rate(candidate.get("wer"))
+    baseline_terms = _technical_terms_by_name(baseline)
+    candidate_terms = _technical_terms_by_name(candidate)
     return {
         "sample_id": baseline["sample_id"],
         "category": baseline["category"],
+        "baseline_hypothesis": baseline["hypothesis"],
+        "candidate_hypothesis": candidate["hypothesis"],
+        "terms_recovered": [
+            term
+            for term, matched in baseline_terms.items()
+            if not matched and candidate_terms.get(term) is True
+        ],
+        "terms_regressed": [
+            term
+            for term, matched in baseline_terms.items()
+            if matched and candidate_terms.get(term) is False
+        ],
+        "highlighted_terms": {
+            term: {"baseline": matched, "candidate": candidate_terms.get(term)}
+            for term, matched in baseline_terms.items()
+            if term.casefold() in {"alembic", "pgvector", "fastapi", "service"}
+        },
         "wer_delta": _numeric_delta(candidate_wer, baseline_wer),
         "exact_match_gained": baseline_wer != 0 and candidate_wer == 0,
         "exact_match_lost": baseline_wer == 0 and candidate_wer != 0,
@@ -819,9 +890,20 @@ def _category_metrics(report: dict[str, object]) -> dict[str, dict[str, float | 
         category: {
             "wer": _aggregate_error_rate(samples, "wer"),
             "cer": _aggregate_error_rate(samples, "cer"),
+            "technical_term_recall": _category_term_recall(samples),
         }
         for category, samples in sorted(categories.items())
     }
+
+
+def _category_term_recall(samples: Sequence[dict[str, object]]) -> float | None:
+    matches = [
+        matched
+        for sample in samples
+        if sample.get("expected_speech")
+        for matched in _technical_terms_by_name(sample).values()
+    ]
+    return sum(matches) / len(matches) if matches else None
 
 
 def _aggregate_error_rate(samples: Sequence[dict[str, object]], field: str) -> float | None:
@@ -836,6 +918,7 @@ def _configuration_label(report: dict[str, object]) -> dict[str, object]:
         "model": config.get("model"),
         "device": config.get("device"),
         "compute_type": config.get("compute_type"),
+        "hotwords": config.get("hotwords"),
     }
 
 
@@ -944,6 +1027,7 @@ def format_summary(report: dict[str, object]) -> str:
         f"  model: {config['model']}\n"
         f"  device: {config['device']}\n"
         f"  compute_type: {config['compute_type']}\n\n"
+        f"  language: {config['language']}\n\n"
         "Corpus\n"
         f"  samples: {corpus['sample_count']}\n"
         f"  categories: {corpus['category_counts']}\n"
@@ -958,10 +1042,44 @@ def format_summary(report: dict[str, object]) -> str:
         f"  false accepts: {quality_gate['false_accept']}\n"
         f"  false rejects: {quality_gate['false_reject']}\n\n"
         "Performance\n"
+        f"  mean RTF: {_format_decimal(aggregate['mean_rtf'])}\n"
         f"  median RTF: {_format_decimal(aggregate['median_rtf'])}\n"
         f"  p95 RTF: {_format_decimal(aggregate['p95_rtf'])}\n"
-        f"  model load: {aggregate['model_load_ms']}ms"
+        f"  model load: {aggregate['model_load_ms']}ms\n"
+        f"  first transcription: {aggregate['first_transcription_ms']}ms"
     )
+
+
+def format_sample_details(report: dict[str, object]) -> str:
+    """Print saved baseline results without importing or running an inference model."""
+    lines = [format_summary(report)]
+    for category, metrics in report.get("category_metrics", {}).items():
+        lines.append(
+            f"\nCategory {category}: WER={_format_rate(metrics['wer'])} "
+            f"CER={_format_rate(metrics['cer'])} "
+            f"technical-term recall={_format_rate(metrics['technical_term_recall'])} "
+            f"mean/median/p95 RTF={_format_decimal(metrics['mean_rtf'])}/"
+            f"{_format_decimal(metrics['median_rtf'])}/{_format_decimal(metrics['p95_rtf'])}"
+        )
+    for sample in _report_samples(report):
+        matched = [item["term"] for item in sample["technical_terms"] if item["matched"]]
+        missed = [item["term"] for item in sample["technical_terms"] if not item["matched"]]
+        lines.extend(
+            [
+                f"\n{sample['sample_id']} ({sample['category']})",
+                f"  reference: {sample['reference']}",
+                f"  hypothesis: {sample['hypothesis']}",
+                f"  WER: {_format_rate(_error_rate(sample['wer']))}",
+                f"  CER: {_format_rate(_error_rate(sample['cer']))}",
+                f"  matched terms: {matched}",
+                f"  missed terms: {missed}",
+                f"  no_speech_prob: {sample['no_speech_prob']}",
+                f"  avg_logprob: {sample['avg_logprob']}",
+                f"  compression_ratio: {sample['compression_ratio']}",
+                f"  RTF: {_format_decimal(sample['rtf'])}",
+            ]
+        )
+    return "\n".join(lines)
 
 
 def format_comparison(comparison: dict[str, object]) -> str:
@@ -998,6 +1116,9 @@ def format_comparison(comparison: dict[str, object]) -> str:
             f"{_format_milliseconds(metrics.get('model_load_ms')):>5} "
             f"{_format_milliseconds(metrics.get('first_transcription_ms')):>5}"
         )
+    if comparison.get("experiment") == "hotword_ab":
+        lines.extend(["", "Baseline: no hotwords", "Candidate: explicit hotwords"])
+        lines.append(f"  hotwords: {configurations[1].get('hotwords')}")
     lines.extend(["", "Candidate deltas versus the first report:"])
     for configuration, candidate in zip(configurations[1:], candidate_comparisons, strict=True):
         if not isinstance(configuration, dict) or not isinstance(candidate, dict):
@@ -1014,6 +1135,34 @@ def format_comparison(comparison: dict[str, object]) -> str:
             f"median RTF {_format_signed_decimal(deltas.get('median_rtf'))}, "
             f"p95 RTF {_format_signed_decimal(deltas.get('p95_rtf'))}"
         )
+        if comparison.get("experiment") == "hotword_ab":
+            lines.append("\nCategories (baseline -> hotwords):")
+            for category, metrics in candidate["category_metrics"].items():
+                baseline_metrics = comparison["baseline_category_metrics"][category]
+                lines.append(
+                    f"  {category}: WER {_format_rate(baseline_metrics['wer'])} -> "
+                    f"{_format_rate(metrics['wer'])}; "
+                    f"CER {_format_rate(baseline_metrics['cer'])} -> "
+                    f"{_format_rate(metrics['cer'])}; technical recall "
+                    f"{_format_rate(baseline_metrics['technical_term_recall'])} -> "
+                    f"{_format_rate(metrics['technical_term_recall'])}"
+                )
+            lines.append("\nSamples:")
+            for sample in candidate["sample_changes"]:
+                lines.extend(
+                    [
+                        f"  {sample['sample_id']} ({sample['category']})",
+                        f"    baseline: {sample['baseline_hypothesis']}",
+                        f"    hotwords: {sample['candidate_hypothesis']}",
+                        f"    recovered: {sample['terms_recovered']}",
+                        f"    REGRESSED: {sample['terms_regressed']}",
+                    ]
+                )
+                for term, match in sample["highlighted_terms"].items():
+                    lines.append(
+                        f"    HIGHLIGHT {term}: baseline={match['baseline']} "
+                        f"hotwords={match['candidate']}"
+                    )
     lines.append("")
     lines.append("Negative WER/CER/hallucination/RTF deltas are improvements;")
     lines.append("positive technical recall is an improvement.")
@@ -1090,8 +1239,13 @@ def main(argv: list[str] | None = None) -> None:
     run.add_argument("--device", default=STTBenchmarkConfig.device)
     run.add_argument("--compute-type", default=STTBenchmarkConfig.compute_type)
     run.add_argument("--language", default=STTBenchmarkConfig.language)
+    run.add_argument("--hotwords", default=None, help="Explicit benchmark-only terminology hints.")
     run.add_argument("--dry-run", action="store_true")
     run.add_argument("--overwrite", action="store_true")
+    saved_report = subcommands.add_parser(
+        "report", help="Print a saved STT baseline without inference."
+    )
+    saved_report.add_argument("report", type=Path)
     subcommands.add_parser(
         "gpu-check", help="Inspect CTranslate2 CUDA visibility without loading Whisper."
     )
@@ -1101,6 +1255,9 @@ def main(argv: list[str] | None = None) -> None:
     compare.add_argument("reports", nargs="+", type=Path)
     compare.add_argument("--output", type=Path)
     compare.add_argument("--overwrite", action="store_true")
+    compare.add_argument(
+        "--hotword-ab", action="store_true", help="Require only hotwords to differ."
+    )
     vad_compare = subcommands.add_parser(
         "vad-compare",
         help="Compare production WebRTC VAD with bundled faster-whisper Silero VAD.",
@@ -1133,11 +1290,17 @@ def main(argv: list[str] | None = None) -> None:
     no_speech.add_argument("report", type=Path)
     args = parser.parse_args(argv)
 
+    if args.command == "report":
+        print(format_sample_details(load_benchmark_report(args.report)))
+        return
+
     if args.command == "gpu-check":
         print(format_gpu_preflight(collect_gpu_preflight()))
         return
     if args.command == "compare":
-        comparison = build_comparison(load_comparison_reports(args.reports))
+        comparison = build_comparison(
+            load_comparison_reports(args.reports), hotword_ab=args.hotword_ab
+        )
         if args.output:
             write_report(comparison, args.output, overwrite=args.overwrite)
         print(format_comparison(comparison))
@@ -1165,6 +1328,7 @@ def main(argv: list[str] | None = None) -> None:
         device=args.device,
         compute_type=args.compute_type,
         language=args.language,
+        hotwords=args.hotwords.strip() or None if args.hotwords is not None else None,
     )
     corpus = load_corpus(args.manifest)
     if args.dry_run:
@@ -1177,7 +1341,7 @@ def main(argv: list[str] | None = None) -> None:
         )
     report = STTBenchmarkRunner(config).run(corpus)
     write_report(report, args.output, overwrite=args.overwrite)
-    print(format_summary(report))
+    print(format_sample_details(report))
 
 
 if __name__ == "__main__":

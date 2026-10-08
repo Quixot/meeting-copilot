@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import wave
+from copy import deepcopy
 from pathlib import Path
 
 import pytest
@@ -19,10 +20,12 @@ from meeting_copilot_backend.stt_benchmark import (
     collect_gpu_preflight,
     format_comparison,
     format_gpu_preflight,
+    format_sample_details,
     is_noise_hallucination,
     load_comparison_reports,
     load_corpus,
     main,
+    normalize_metric_text,
     percentile,
     technical_term_matches,
     word_error_counts,
@@ -192,6 +195,229 @@ def test_word_error_counts(
 def test_character_error_counts_normalizes_case_and_punctuation() -> None:
     assert character_error_counts("FastAPI!", "fast api").rate == pytest.approx(0)
     assert character_error_counts("cat", "cut").rate == pytest.approx(1 / 3)
+
+
+def test_russian_metric_normalization_preserves_mixed_scripts_and_equates_yo() -> None:
+    assert normalize_metric_text("  ЕЩЁ, FastAPI!\n PostgreSQL. ") == "еще fastapi postgresql"
+    assert normalize_metric_text("Е\u0308лка") == "елка"
+    assert word_error_counts("Ещё один endpoint.", "Еще один ENDPOINT").rate == 0
+    assert character_error_counts("Всё готово.", "Все готово").rate == 0
+    assert word_error_counts("FastAPI", "ФастАПИ").rate == 1
+
+
+def test_russian_technical_terms_do_not_match_translations_or_cyrillic_spelling() -> None:
+    assert technical_term_matches(
+        ["FastAPI", "PostgreSQL", "endpoint", "background task"],
+        "Используем FAST API, Постгрес и конечную точку. Background task готова.",
+    ) == [
+        {"term": "FastAPI", "matched": True},
+        {"term": "PostgreSQL", "matched": False},
+        {"term": "endpoint", "matched": False},
+        {"term": "background task", "matched": True},
+    ]
+
+
+def test_benchmark_hotwords_are_explicit_and_do_not_read_production_environment(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("STT_HOTWORDS", "production-only")
+    assert STTBenchmarkConfig().transcription_config().hotwords is None
+    config = STTBenchmarkConfig(language="ru", hotwords="Alembic pgvector service FastAPI")
+    assert config.transcription_config().hotwords == "Alembic pgvector service FastAPI"
+    assert config.transcription_config().beam_size == 1
+    assert not config.transcription_config().condition_on_previous_text
+    assert not config.transcription_config().vad_filter
+
+
+def test_hotword_cli_forwards_hint_without_inference(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    from meeting_copilot_backend import stt_benchmark
+
+    audio = tmp_path / "audio"
+    audio.mkdir()
+    write_wav(audio / "sample.wav")
+    manifest = write_manifest(tmp_path, [manifest_entry()])
+    configs: list[STTBenchmarkConfig] = []
+
+    class FakeRunner:
+        def __init__(self, config: STTBenchmarkConfig) -> None:
+            configs.append(config)
+
+        def run(self, _corpus: BenchmarkCorpus) -> dict[str, object]:
+            return {"config": {"hotwords": configs[-1].hotwords}}
+
+    monkeypatch.setattr(stt_benchmark, "STTBenchmarkRunner", FakeRunner)
+    monkeypatch.setattr(stt_benchmark, "format_sample_details", lambda _report: "fake complete")
+    main(
+        [
+            "run",
+            "--manifest",
+            str(manifest),
+            "--output",
+            str(tmp_path / "hotwords.json"),
+            "--model",
+            "large-v3-turbo",
+            "--device",
+            "cuda",
+            "--compute-type",
+            "int8_float16",
+            "--language",
+            "ru",
+            "--hotwords",
+            "Alembic pgvector FastAPI service",
+        ]
+    )
+    assert configs == [
+        STTBenchmarkConfig(
+            model="large-v3-turbo",
+            device="cuda",
+            compute_type="int8_float16",
+            language="ru",
+            hotwords="Alembic pgvector FastAPI service",
+        )
+    ]
+    assert "fake complete" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("invalid_baseline", [True, False])
+def test_hotword_ab_requires_no_hint_in_baseline_and_a_hint_in_candidate(
+    invalid_baseline: bool,
+) -> None:
+    baseline = comparison_report()
+    candidate = deepcopy(baseline)
+    if invalid_baseline:
+        baseline["config"]["hotwords"] = "FastAPI"
+        candidate["config"]["hotwords"] = "FastAPI"
+    with pytest.raises(ValueError, match="hotwords"):
+        build_comparison([baseline, candidate], hotword_ab=True)
+
+
+def test_hotword_ab_report_detects_recovered_and_regressed_terms() -> None:
+    baseline = comparison_report(model="large-v3-turbo", language="ru")
+    candidate = deepcopy(baseline)
+    candidate["config"]["hotwords"] = "Alembic pgvector FastAPI service"
+    terms = ["Alembic", "pgvector", "FastAPI", "service"]
+    baseline["samples"][0]["technical_terms"] = [
+        {"term": term, "matched": matched}
+        for term, matched in zip(terms, [False, False, True, True], strict=True)
+    ]
+    candidate["samples"][0]["technical_terms"] = [
+        {"term": term, "matched": matched}
+        for term, matched in zip(terms, [True, True, True, False], strict=True)
+    ]
+    baseline["samples"][0]["hypothesis"] = "Аламбик пгвектор FastAPI service"
+    candidate["samples"][0]["hypothesis"] = "Alembic pgvector FastAPI сервис"
+
+    comparison = build_comparison([baseline, candidate], hotword_ab=True)
+
+    change = comparison["comparisons"][0]["sample_changes"][0]
+    assert change["terms_recovered"] == ["Alembic", "pgvector"]
+    assert change["terms_regressed"] == ["service"]
+    assert change["highlighted_terms"]["FastAPI"] == {"baseline": True, "candidate": True}
+    assert comparison["baseline_category_metrics"]["technical"]["technical_term_recall"] == 0.5
+    candidate_metrics = comparison["comparisons"][0]["category_metrics"]["technical"]
+    assert candidate_metrics["technical_term_recall"] == 0.75
+    rendered = format_comparison(comparison)
+    assert "REGRESSED: ['service']" in rendered
+    assert "HIGHLIGHT Alembic" in rendered
+    assert "Аламбик" in rendered and "сервис" in rendered
+    assert "hotwords: Alembic pgvector FastAPI service" in rendered
+
+
+@pytest.mark.parametrize("field", ["model", "device", "compute_type", "language", "beam_size"])
+def test_hotword_ab_rejects_additional_configuration_changes(field: str) -> None:
+    baseline = comparison_report()
+    candidate = deepcopy(baseline)
+    candidate["config"]["hotwords"] = "FastAPI"
+    candidate["config"][field] = "different"
+    with pytest.raises(ValueError):
+        build_comparison([baseline, candidate], hotword_ab=True)
+
+
+@pytest.mark.parametrize("field", ["reference", "normalized_reference", "audio_duration_seconds"])
+def test_hotword_ab_rejects_changed_corpus_or_reference(field: str) -> None:
+    baseline = comparison_report()
+    candidate = deepcopy(baseline)
+    candidate["config"]["hotwords"] = "FastAPI"
+    candidate["samples"][0][field] = "changed"
+    with pytest.raises(ValueError, match=field):
+        build_comparison([baseline, candidate], hotword_ab=True)
+
+
+def test_russian_manifest_and_category_report_without_real_inference(tmp_path: Path) -> None:
+    from collections import Counter
+
+    template = Path(__file__).parents[1] / "data/stt_benchmark_ru/manifest.example.jsonl"
+    entries = [json.loads(line) for line in template.read_text(encoding="utf-8").splitlines()]
+    (tmp_path / "wav").mkdir()
+    for entry in entries:
+        write_wav(tmp_path / entry["audio"])
+    manifest = write_manifest(tmp_path, entries)
+    corpus = load_corpus(manifest)
+    assert len(corpus.samples) == 11
+    assert Counter(sample.category for sample in corpus.samples) == {
+        "ru": 3,
+        "ru_it": 4,
+        "ru_code": 4,
+    }
+    hypotheses = [entry["reference"] for entry in entries]
+    hypotheses[7] = "Давайте вынесем этот эндпоинт в отдельный service."
+    config = STTBenchmarkConfig(
+        model="large-v3-turbo", device="cuda", compute_type="int8_float16", language="ru"
+    )
+
+    def factory(runtime_config):
+        assert runtime_config.language == "ru"
+        assert runtime_config.beam_size == 1
+        assert not runtime_config.vad_filter
+        assert not runtime_config.condition_on_previous_text
+        assert runtime_config.hotwords is None
+        return FakeTranscriber([BackendTranscription(text, "ru") for text in hypotheses])
+
+    report = STTBenchmarkRunner(
+        config,
+        transcriber_factory=factory,
+        runtime_metadata_provider=lambda: {},
+    ).run(corpus)
+    assert report["category_metrics"]["ru"]["wer"] == 0
+    assert report["category_metrics"]["ru_it"]["technical_term_recall"] == 1
+    assert report["category_metrics"]["ru_code"]["technical_term_recall"] == pytest.approx(8 / 9)
+    assert report["category_metrics"]["ru_code"]["wer"] > 0
+    assert report["aggregate"]["technical_term_recall"] == pytest.approx(14 / 15)
+    output = format_sample_details(report)
+    assert "Category ru_code" in output
+    assert "missed terms: ['endpoint']" in output
+    assert "Давайте вынесем этот эндпоинт" in output
+    output_path = tmp_path / "baseline.json"
+    write_report(report, output_path, overwrite=False)
+    assert json.loads(output_path.read_text())["samples"][7]["hypothesis"] == hypotheses[7]
+
+
+def test_saved_russian_report_cli_does_not_construct_a_model(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    from meeting_copilot_backend import stt_benchmark
+
+    def forbidden_runner(*_args, **_kwargs):
+        raise AssertionError("Saved reporting must never construct a transcriber.")
+
+    monkeypatch.setattr(stt_benchmark, "STTBenchmarkRunner", forbidden_runner)
+    report = {
+        "config": {
+            "model": "large-v3-turbo",
+            "device": "cuda",
+            "compute_type": "int8_float16",
+            "language": "ru",
+        },
+        "corpus": {"sample_count": 0, "category_counts": {}},
+        "aggregate": aggregate_metrics([], 0),
+        "samples": [],
+    }
+    path = tmp_path / "report.json"
+    write_report(report, path, overwrite=False)
+    main(["report", str(path)])
+    assert "language: ru" in capsys.readouterr().out
 
 
 def test_technical_terms_accept_common_spacing_variants() -> None:
