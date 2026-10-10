@@ -15,7 +15,7 @@ from meeting_copilot_backend.speech_segmentation import CompletedSpeechSegment
 
 logger = logging.getLogger("meeting_copilot_backend.transcription")
 
-_PROFILE_VALUES = {"cpu", "cuda"}
+_PROFILE_VALUES = {"cpu", "cuda", "cuda_ru"}
 
 
 @dataclass(frozen=True)
@@ -36,11 +36,17 @@ class TranscriptionConfig:
         environment = os.environ if environ is None else environ
         profile = environment.get("STT_PROFILE", "cpu").strip().casefold()
         if profile not in _PROFILE_VALUES:
-            raise ValueError("STT_PROFILE must be one of: cpu, cuda.")
+            raise ValueError("STT_PROFILE must be one of: cpu, cuda, cuda_ru.")
         profiles = {
             "cpu": cls(),
             "cuda": cls(
                 model_name="distil-large-v3.5",
+                device="cuda",
+                compute_type="int8_float16",
+            ),
+            "cuda_ru": cls(
+                model_name="large-v3-turbo",
+                language="ru",
                 device="cuda",
                 compute_type="int8_float16",
             ),

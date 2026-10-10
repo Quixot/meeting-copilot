@@ -9,12 +9,14 @@ from dataclasses import dataclass
 from typing import Awaitable, Callable, Literal, Protocol
 from uuid import uuid4
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, TypeAdapter
 
 from meeting_copilot_backend.skills import ActiveSkill
 from meeting_copilot_backend.suggestion_deduplication import postprocess_suggestions
 
 logger = logging.getLogger("meeting_copilot_backend.suggestions")
+
+SuggestionLanguage = Literal["en", "ru"]
 
 SuggestionKind = Literal[
     "fact",
@@ -43,6 +45,7 @@ class Suggestion(BaseModel):
 class SuggestionRequest(BaseModel):
     utterances: list[MeetingUtterance]
     context_results: list[dict[str, object]]
+    language: SuggestionLanguage = "en"
     meeting_instructions: str | None = None
     recent_suggestions: list[Suggestion] = Field(default_factory=list)
     active_skills: tuple[ActiveSkill, ...] = ()
@@ -98,11 +101,13 @@ class SuggestionCoordinator:
         emit: Callable[[dict[str, object]], Awaitable[None]],
         config: SuggestionConfig = SuggestionConfig(),
         active_skills: tuple[ActiveSkill, ...] = (),
+        language: SuggestionLanguage = "en",
     ) -> None:
         self._generator = generator
         self._emit = emit
         self._config = config
         self._active_skills = active_skills
+        self._language = TypeAdapter(SuggestionLanguage).validate_python(language)
         self._utterances: deque[MeetingUtterance] = deque(maxlen=config.window_size)
         self._recent_suggestions: deque[Suggestion] = deque(maxlen=config.recent_suggestions_size)
         self._generation = 0
@@ -129,16 +134,18 @@ class SuggestionCoordinator:
         try:
             await asyncio.sleep(self._config.debounce_seconds)
             logger.info(
-                "Suggestion generation start generation=%s utterances=%s context=%s",
+                "Suggestion generation start generation=%s utterances=%s context=%s language=%s",
                 generation,
                 len(self._utterances),
                 len(results),
+                self._language,
             )
             request = SuggestionRequest(
                 utterances=list(self._utterances),
                 context_results=results,
                 recent_suggestions=list(self._recent_suggestions),
                 active_skills=self._active_skills,
+                language=self._language,
             )
             logger.info("SuggestionRequest constructed generation=%s", generation)
             if generation != self._generation:

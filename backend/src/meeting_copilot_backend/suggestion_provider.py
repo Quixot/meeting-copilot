@@ -135,7 +135,12 @@ def render_request(request: SuggestionRequest, knowledge: str) -> str:
         f"{'Me' if item.source == 'microphone' else 'Others'}: {item.text}"
         for item in request.utterances
     )
-    sections = [f"CONVERSATION\n{conversation}", f"KNOWLEDGE\n{knowledge}"]
+    output_language = {"en": "English", "ru": "Russian"}[request.language]
+    sections = [
+        f"OUTPUT LANGUAGE\nGenerate all natural-language suggestion text in {output_language}.",
+        f"CONVERSATION\n{conversation}",
+        f"KNOWLEDGE\n{knowledge}",
+    ]
     if request.meeting_instructions:
         sections.append(f"MEETING INSTRUCTIONS\n{request.meeting_instructions}")
     if request.recent_suggestions:
@@ -196,6 +201,13 @@ PROVIDER_JSON_SCHEMA = {
 SYSTEM_PROMPT = "\n".join(
     (
         "You are a real-time meeting copilot. Return only materially useful, concise suggestions.",
+        "Follow OUTPUT LANGUAGE for all human-readable suggestion text. Keep machine-readable",
+        "kind values and evidence references unchanged. Knowledge language does not override",
+        "the requested output language.",
+        "Preserve technical identifiers, product names, libraries, protocols, database names,",
+        "and code terms exactly as supplied in conversation or knowledge. Do not translate or",
+        "creatively rewrite them. Examples (not an exhaustive vocabulary): PostgreSQL, SQLite,",
+        "Docker Compose, FastAPI, Alembic, SQLAlchemy, asyncpg, pgvector, WebSocket, backend.",
         "",
         "Silence policy:",
         "- Greetings, acknowledgements, harmless known facts, and generic process advice do not",

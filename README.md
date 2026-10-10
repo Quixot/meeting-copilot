@@ -1,5 +1,7 @@
 # Meeting Copilot
 
+The offline Russian STT experiment is documented in [Russian STT baseline](docs/russian_stt_baseline.md), including corpus preparation, validation and the manual CUDA run.
+
 Meeting Copilot is a desktop application foundation for a future meeting-assistance product. This milestone establishes a Windows Electron frontend communicating with a Python FastAPI backend running in WSL2.
 
 ## Development status
@@ -295,6 +297,11 @@ export STT_HOTWORDS="FastAPI PostgreSQL SQLite Alembic SQLAlchemy asyncpg asynci
 The setting changes neither beam size, temperature, VAD provider, nor an `initial_prompt`.
 
 ### Live STT diagnostic capture
+
+For the opt-in `cuda_ru` profile and controlled no-hotwords/narrow-hotwords
+manual runs, see [Russian live experiment](docs/russian_live_experiment.md).
+English remains the default local profile; retrieval intentionally remains
+English-oriented during this experiment.
 
 When investigating a live-transcription discrepancy, opt in to saving the exact finalized VAD segment passed to faster-whisper. This diagnostic mode is disabled unless `STT_DEBUG_CAPTURE_DIR` is non-empty. Captured WAV files can contain private meeting speech: inspect only what is needed and delete the directory after debugging. The default local directory is ignored by Git.
 

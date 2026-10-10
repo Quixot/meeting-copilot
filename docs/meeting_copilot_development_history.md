@@ -3717,3 +3717,346 @@ LLM calls
 context contamination
 
 while preserving the raw transcript for observability.
+
+
+
+
+## Milestone 11 — Speech Quality Benchmark and Production Speech Stack
+
+Milestone 11 replaced intuition-driven speech tuning with a reproducible
+benchmark and evidence-driven production configuration.
+
+### 11A — STT benchmark harness
+
+Added an offline STT benchmark that reuses the production
+`FasterWhisperBackend`.
+
+The benchmark validates mono / 16 kHz / signed 16-bit WAV input and reports:
+
+- WER;
+- CER;
+- technical-term recall;
+- noise hallucinations;
+- TranscriptQualityGate false accepts/rejects;
+- model load time;
+- first-transcription latency;
+- mean / median / p95 real-time factor.
+
+A local 29-sample corpus was created:
+
+- 6 clean speech samples;
+- 4 filler samples;
+- 4 noise samples;
+- 5 short meaningful utterances;
+- 10 technical utterances.
+
+Total duration was approximately 222 seconds.
+
+The original production baseline:
+
+    base.en
+    CPU
+    int8
+
+produced:
+
+    WER:                  26.0%
+    CER:                  10.1%
+    technical recall:     56.2%
+    noise hallucinations: 4 / 4
+    Quality Gate FA/FR:   0 / 0
+    median RTF:           0.073
+    p95 RTF:              0.325
+
+The benchmark exposed several technical-vocabulary failures, including
+FastAPI, asyncpg, Alembic, BGE, asyncio, PostgreSQL, and SQLite.
+
+### 11B — GPU and model comparison
+
+CUDA capability was validated through CTranslate2.
+
+Initial GPU inference failed even though CUDA was visible because the required
+user-space CUDA runtime libraries were not available through
+`LD_LIBRARY_PATH`.
+
+The GPU runtime setup was made explicit using the Python NVIDIA CUDA packages
+and a reusable launcher.
+
+Another environment issue was discovered during this work: an existing
+external virtual environment had been created with Python 3.14 even though the
+project was developed and benchmarked on Python 3.13.9.
+
+The repository already contained:
+
+    .python-version = 3.13.9
+
+Both the project and external backend environments were recreated and verified
+on Python 3.13.9.
+
+The real model comparison produced:
+
+    base.en / CPU / int8
+        WER 26.0%
+        CER 10.1%
+        technical recall 56.2%
+        median RTF 0.073
+
+    base.en / CUDA / int8_float16
+        WER 26.0%
+        technical recall 56.2%
+        median RTF 0.014
+
+    small.en / CUDA / int8_float16
+        WER 14.0%
+        CER 4.6%
+        technical recall 68.8%
+        median RTF 0.021
+
+    distil-large-v3.5 / CUDA / int8_float16
+        WER 14.0%
+        CER 3.7%
+        technical recall 81.2%
+        median RTF 0.030
+
+    large-v3-turbo / CUDA / int8_float16
+        WER 13.0%
+        CER 3.9%
+        technical recall 75.0%
+        median RTF 0.034
+
+`distil-large-v3.5` was selected for the English high-quality profile because
+the Meeting Copilot workload values technical terminology, where it achieved
+the best measured recall, while remaining comfortably faster than real time.
+
+The portable backend default remains `base.en / CPU / int8`.
+
+There is no automatic hardware fallback.
+
+### 11C — VAD benchmark
+
+The existing production WebRTC VAD was compared with Silero using the same
+corpus.
+
+WebRTC configuration:
+
+    mode 3
+    frame size 20 ms
+    pre-roll 200 ms
+    minimum confirmed speech 160 ms
+    hangover 300 ms
+
+Silero configuration:
+
+    threshold 0.5
+    minimum speech 160 ms
+    minimum silence 300 ms
+    speech padding 100 ms
+
+On the original corpus both detected all 25 speech samples and rejected all
+four noise samples.
+
+WebRTC was significantly faster, while Silero often produced less fragmented
+segments. Because the corpus did not contain frame-level boundary ground truth,
+there was initially insufficient evidence to replace WebRTC.
+
+The benchmark also showed that direct STT noise hallucinations and VAD behavior
+are separate concerns:
+
+    VAD
+        decides whether audio should reach STT
+
+    Whisper diagnostics
+        describe STT confidence / no-speech probability
+
+    TranscriptQualityGate
+        decides whether recognized text should reach reasoning
+
+### 11D — Production GPU profile and live diagnostics
+
+Added explicit STT profiles:
+
+    STT_PROFILE=cpu
+        base.en / CPU / int8
+
+    STT_PROFILE=cuda
+        distil-large-v3.5 / CUDA / int8_float16
+
+Added optional background STT warmup so application startup remains
+non-blocking while avoiding the first-utterance model-load penalty.
+
+The real CUDA startup was verified successfully, with the cached model loading
+in approximately 3.6 seconds.
+
+A one-command local launcher was added. It validates the Python environment,
+starts the existing Docker services, discovers the current WSL gateway for
+LM Studio, verifies the configured model, configures the GPU runtime, and
+starts the backend.
+
+During live E2E, another configuration boundary was found: Suggestions were
+returning:
+
+    "Suggestion pipeline is active."
+
+This was traced to the intentional `SUGGESTION_PROVIDER=fake` backend default.
+The local launcher now explicitly configures the real OpenAI-compatible
+LM Studio provider while preserving portable defaults.
+
+### Live STT diagnostic capture
+
+Live testing showed that offline benchmark quality did not fully explain all
+observed production errors.
+
+An optional diagnostic mode was added:
+
+    STT_DEBUG_CAPTURE_DIR
+
+When enabled, the application writes the exact PCM bytes passed into Whisper as
+mono / 16 kHz / signed 16-bit WAV files.
+
+The captured bytes are identical to the bytes later supplied to the production
+transcription backend.
+
+A replay command allows a captured segment to be transcribed independently
+using the same production STT configuration.
+
+This isolated the failure boundary:
+
+- live and replay hypotheses matched;
+- therefore the problem was not a difference between live and benchmark STT
+  configuration;
+- some errors were genuine acoustic/language-model decoding errors.
+
+The capture is disabled by default because meeting audio may contain private
+speech.
+
+### Real VAD hard negatives
+
+Live diagnostic capture produced five false-positive segments that had passed
+WebRTC VAD and were repeatedly transcribed as:
+
+    "you"
+
+Their Whisper `no_speech_prob` values were approximately 0.20–0.39, compared
+with less than 0.001 for the controlled speech samples.
+
+No production threshold was introduced because the dataset was too small to
+justify one safely.
+
+The five exact WebRTC false-positive segments were then evaluated with Silero.
+
+Silero:
+
+    accepted 3 / 3 captured real-speech samples
+    rejected 5 / 5 captured WebRTC false positives
+
+This provided much stronger evidence than the original easy-noise corpus.
+
+### Hotword experiment
+
+The same captured technical utterances were replayed with explicit Whisper
+hotwords:
+
+    FastAPI
+    PostgreSQL
+    SQLite
+    Alembic
+    SQLAlchemy
+    asyncpg
+    asyncio
+    pgvector
+    WebSocket
+
+Hotwords improved some terms:
+
+    Alambic → Alembic
+    ... → SQLite
+
+but did not consistently recover all terminology, particularly PostgreSQL.
+
+Therefore vocabulary biasing remains supported as an optional experiment but is
+not enabled by default.
+
+### Silero integration experiment
+
+A first production integration made Silero the live streaming VAD.
+
+It successfully removed the repeated noise hallucinations but introduced two
+regressions:
+
+- noticeable additional end-of-speech latency;
+- clipping of phrase beginnings.
+
+The cause was double temporal gating:
+
+    Silero speech/silence decisions
+        followed by
+    the existing SpeechSegmenter confirmation/hangover state machine.
+
+A dedicated Silero segmenter removed the duplicate timing, but subsequent E2E
+testing showed that false-positive transcripts could return.
+
+Rather than continuing to tune two competing streaming boundary algorithms, the
+architecture was changed according to the benchmark evidence.
+
+### 11E — Final hybrid VAD architecture
+
+The final high-quality speech path is:
+
+    PCM
+        ↓
+    WebRTC SpeechSegmenter
+        ↓
+    complete original speech candidate
+        ↓
+    Silero whole-segment validator
+        ↓
+    distil-large-v3.5 / CUDA / int8_float16
+        ↓
+    TranscriptQualityGate
+        ↓
+    Relevant Context / Suggestions
+
+WebRTC owns streaming boundaries.
+
+Silero does not trim or reconstruct audio. It only decides whether an already
+completed WebRTC candidate contains speech.
+
+Accepted segments are forwarded to Whisper byte-for-byte.
+
+This design uses each detector for the behavior supported by measurement:
+
+- WebRTC provides responsive streaming boundaries and reliable pre-roll;
+- Silero filters the real hard-negative cases that WebRTC admitted.
+
+The final noisy live E2E produced approximately twenty WebRTC candidates from
+background sounds, including a loud outdoor siren. Silero rejected them before
+STT, and zero noise hallucinations appeared in the transcript.
+
+The final controlled transcript successfully recognized:
+
+    PostgreSQL.
+    Use PostgreSQL.
+    The FAST API backend owns transaction orchestration.
+    Alembic migrations must target an explicitly configured database.
+    Use PostgreSQL not SQLite.
+    We should keep database migrations separate from application startup.
+
+Isolated `PostgreSQL` was also replayed successfully without hotwords. Accuracy
+was sensitive to pronunciation clarity, indicating a normal ASR acoustic /
+language-model limitation rather than a remaining segmentation defect.
+
+### Final decision
+
+The high-quality local profile uses:
+
+    VAD_PROVIDER=hybrid
+    STT_PROFILE=cuda
+    STT model=distil-large-v3.5
+    compute_type=int8_float16
+    STT_HOTWORDS=<empty by default>
+
+The portable defaults remain CPU STT and WebRTC VAD.
+
+The final architecture was selected through offline benchmarks, captured
+production failures, controlled replay, and live noisy E2E testing rather than
+by model size or theoretical preference alone.

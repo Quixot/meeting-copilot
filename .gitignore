@@ -39,6 +39,11 @@ backend/data/*
 backend/data/stt_benchmark/*
 !backend/data/stt_benchmark/manifest.example.jsonl
 
+# Russian benchmark: track references only; recordings/reports remain local.
+!backend/data/stt_benchmark_ru/
+backend/data/stt_benchmark_ru/*
+!backend/data/stt_benchmark_ru/manifest.example.jsonl
+
 # Local STT benchmark corpus and generated reports
 /backend/data/stt_benchmark/audio/
 /backend/data/stt_benchmark/manifest.jsonl

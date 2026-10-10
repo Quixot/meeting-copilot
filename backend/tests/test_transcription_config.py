@@ -50,6 +50,35 @@ def test_explicit_overrides_are_applied_without_hardware_detection() -> None:
     assert config.hotwords == "FastAPI PostgreSQL"
 
 
+@pytest.mark.parametrize("hotwords", ["", "   ", "Alembic pgvector FastAPI"])
+def test_experimental_russian_profile_is_explicit(hotwords: str) -> None:
+    config = TranscriptionConfig.from_environment(
+        {"STT_PROFILE": "cuda_ru", "STT_HOTWORDS": hotwords}
+    )
+
+    assert config == TranscriptionConfig(
+        model_name="large-v3-turbo",
+        language="ru",
+        device="cuda",
+        compute_type="int8_float16",
+        hotwords=hotwords.strip() or None,
+    )
+
+
+def test_russian_profile_does_not_fall_back_without_cuda(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    backend = FasterWhisperBackend(TranscriptionConfig.from_environment({"STT_PROFILE": "cuda_ru"}))
+    monkeypatch.setattr(
+        stt_benchmark,
+        "collect_gpu_preflight",
+        lambda: stt_benchmark.GPUPreflight("x", "x", 0, (), None),
+    )
+    with pytest.raises(RuntimeError, match="no CUDA devices"):
+        backend._validate_runtime()
+    assert backend._config.device == "cuda"
+
+
 @pytest.mark.parametrize(
     ("environment", "message"),
     [
@@ -145,3 +174,27 @@ def test_hotwords_are_forwarded_only_when_explicitly_requested() -> None:
 
     assert calls[0]["hotwords"] == "FastAPI PostgreSQL"
     assert "hotwords" not in calls[1]
+
+
+@pytest.mark.parametrize("hotwords", ["", "Alembic pgvector FastAPI"])
+def test_russian_decode_options_reach_model(hotwords: str) -> None:
+    calls: list[dict[str, object]] = []
+
+    class FakeModel:
+        def transcribe(self, _audio: object, **options: object) -> tuple[list[object], object]:
+            calls.append(options)
+            return [], SimpleNamespace(language="ru")
+
+    config = TranscriptionConfig.from_environment(
+        {"STT_PROFILE": "cuda_ru", "STT_HOTWORDS": hotwords}
+    )
+    backend = FasterWhisperBackend(config)
+    backend._model = FakeModel()
+    backend.transcribe(CompletedSpeechSegment("microphone", (bytes(640),), 20))
+
+    assert calls[0]["language"] == "ru"
+    assert calls[0]["beam_size"] == 1
+    assert calls[0]["vad_filter"] is False
+    assert calls[0]["condition_on_previous_text"] is False
+    assert calls[0].get("hotwords") == (hotwords or None)
+    assert "initial_prompt" not in calls[0]

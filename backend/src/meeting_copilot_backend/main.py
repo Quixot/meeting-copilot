@@ -192,7 +192,7 @@ embedding_service = EmbeddingService(SentenceTransformerEmbedder(knowledge_confi
 knowledge_service = DocumentIngestionService(embedding_service)
 skill_service = SkillService()
 retrieval_service = RetrievalService(embedding_service)
-meeting_sessions = MeetingSessionRegistry(retrieval_service)
+meeting_sessions = MeetingSessionRegistry(retrieval_service, language=transcription_config.language)
 app = FastAPI(title="Meeting Copilot Backend", lifespan=lifespan)
 app.add_middleware(
     CORSMiddleware,
@@ -433,6 +433,13 @@ async def emit_transcript(
             }
         )
         decision = transcript_quality_gate.evaluate(result.text)
+        context_logger.info(
+            "Transcript quality session=%s source=%s accepted_for_reasoning=%s reasons=%s",
+            meeting_session_id,
+            result.source,
+            decision.accepted_for_reasoning,
+            [reason.value for reason in decision.reasons],
+        )
         diagnostics = decision.diagnostics
         transcription_diagnostics = result.diagnostics
         context_logger.debug(

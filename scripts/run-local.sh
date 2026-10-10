@@ -115,7 +115,7 @@ if target not in models:
   exit 1
 fi
 
-if [[ "${STT_PROFILE}" == "cuda" ]]; then
+if [[ "${STT_PROFILE}" == "cuda" || "${STT_PROFILE}" == "cuda_ru" ]]; then
   gpu_output="$(uv run meeting-copilot-stt-benchmark gpu-check)"
   printf '%s\n' "${gpu_output}"
   if grep -qE 'CUDA unavailable|CUDA device count: 0' <<<"${gpu_output}"; then
@@ -123,14 +123,20 @@ if [[ "${STT_PROFILE}" == "cuda" ]]; then
     exit 1
   fi
 elif [[ "${STT_PROFILE}" != "cpu" ]]; then
-  echo "Unsupported STT_PROFILE: ${STT_PROFILE}. Use cpu or cuda." >&2
+  echo "Unsupported STT_PROFILE: ${STT_PROFILE}. Use cpu, cuda, or cuda_ru." >&2
   exit 1
 fi
 
 if [[ "${STT_PROFILE}" == "cuda" ]]; then
   stt_model="${STT_MODEL:-distil-large-v3.5}"
+elif [[ "${STT_PROFILE}" == "cuda_ru" ]]; then
+  stt_model="${STT_MODEL:-large-v3-turbo}"
 else
   stt_model="${STT_MODEL:-base.en}"
+fi
+stt_language="${STT_LANGUAGE-en}"
+if [[ "${STT_PROFILE}" == "cuda_ru" ]]; then
+  stt_language="${STT_LANGUAGE-ru}"
 fi
 
 echo "Meeting Copilot local environment"
@@ -142,6 +148,8 @@ echo "  LM Studio: ${SUGGESTION_BASE_URL}"
 echo "  Suggestion model: ${SUGGESTION_MODEL}"
 echo "  STT profile: ${STT_PROFILE}"
 echo "  STT model: ${stt_model}"
+echo "  STT language: ${stt_language:-auto (explicit override)}"
+echo "  STT hotwords: ${STT_HOTWORDS:-none}"
 echo "  STT warmup: ${STT_WARMUP_ON_STARTUP}"
 echo "  VAD provider: ${VAD_PROVIDER}"
 if [[ "${VAD_PROVIDER}" == "hybrid" ]]; then
@@ -149,7 +157,7 @@ if [[ "${VAD_PROVIDER}" == "hybrid" ]]; then
   echo "  Segment validation: Silero"
 fi
 
-if [[ "${STT_PROFILE}" == "cuda" ]]; then
+if [[ "${STT_PROFILE}" == "cuda" || "${STT_PROFILE}" == "cuda_ru" ]]; then
   exec "${backend_dir}/scripts/run-backend-gpu.sh"
 fi
 exec uv run uvicorn meeting_copilot_backend.main:app --app-dir src --host 0.0.0.0 --port 8765

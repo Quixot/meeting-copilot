@@ -8,11 +8,13 @@ from dataclasses import dataclass, field
 from typing import Awaitable, Callable
 from uuid import UUID
 
+from pydantic import TypeAdapter
+
 from meeting_copilot_backend.context_retrieval import MeetingContextRetriever
 from meeting_copilot_backend.retrieval import RetrievalService
 from meeting_copilot_backend.skills import MAX_ACTIVE_SKILLS, ActiveSkill
 from meeting_copilot_backend.suggestion_provider import create_suggestion_generator
-from meeting_copilot_backend.suggestions import SuggestionCoordinator
+from meeting_copilot_backend.suggestions import SuggestionCoordinator, SuggestionLanguage
 
 logger = logging.getLogger("meeting_copilot_backend.context")
 Emitter = Callable[[dict[str, object]], Awaitable[None]]
@@ -25,11 +27,13 @@ class MeetingSessionState:
     connections: dict[int, tuple[str, Emitter]] = field(default_factory=dict)
     active_skills: tuple[ActiveSkill, ...] = ()
     active_skill_ids: tuple[str, ...] = ()
+    language: SuggestionLanguage = "en"
 
 
 class MeetingSessionRegistry:
-    def __init__(self, retrieval: RetrievalService) -> None:
+    def __init__(self, retrieval: RetrievalService, language: str | None = "en") -> None:
         self._retrieval = retrieval
+        self._language = TypeAdapter(SuggestionLanguage).validate_python(language)
         self._sessions: dict[str, MeetingSessionState] = {}
         self._activation_lock = asyncio.Lock()
 
@@ -82,9 +86,11 @@ class MeetingSessionRegistry:
                 create_suggestion_generator(),
                 lambda event: self._emit(session_id, event),
                 active_skills=active_skills,
+                language=self._language,
             ),
             active_skills=active_skills,
             active_skill_ids=active_skill_ids,
+            language=self._language,
         )
         self._sessions[session_id] = state
         logger.debug(

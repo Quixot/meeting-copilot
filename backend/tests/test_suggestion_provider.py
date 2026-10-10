@@ -73,6 +73,27 @@ def generator(responses: list[object]) -> tuple[OpenAICompatibleSuggestionGenera
 
 
 @pytest.mark.anyio
+@pytest.mark.parametrize(("language", "name"), [("en", "English"), ("ru", "Russian")])
+async def test_provider_receives_explicit_language_without_changing_structured_fields(
+    language: str,
+    name: str,
+) -> None:
+    provider, client = generator(
+        [json.dumps({"suggestions": [{"kind": "question", "text": "Next?", "evidence_refs": []}]})]
+    )
+    value = request()
+    value.language = language
+    response = await provider.generate(value)
+
+    call = client.calls[0]
+    assert f"suggestion text in {name}." in call["messages"][1]["content"]
+    assert "Preserve technical identifiers" in call["messages"][0]["content"]
+    assert response.suggestions[0].kind == "question"
+    assert response.suggestions[0].evidence_chunk_ids == []
+    assert call["response_format"]["type"] == "json_schema"
+
+
+@pytest.mark.anyio
 async def test_request_uses_strict_schema_and_renders_prompt_sections() -> None:
     provider, client = generator([json.dumps({"suggestions": []})])
     await provider.generate(request())
