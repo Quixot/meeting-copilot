@@ -1,0 +1,4 @@
+[ORION-11] Search result limit
+
+The default semantic search returns the three highest-ranked chunks.
+A caller may request fewer results, but the retrieval service never returns more than five chunks for a single query.

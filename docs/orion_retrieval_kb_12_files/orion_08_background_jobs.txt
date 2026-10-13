@@ -1,0 +1,5 @@
+[ORION-08] Background jobs
+
+Long-running background work is executed by Celery workers.
+Redis is used as the Celery broker.
+CPU-heavy document processing must be sent to the worker instead of running inside an HTTP request handler.

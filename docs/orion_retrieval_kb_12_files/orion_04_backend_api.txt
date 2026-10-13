@@ -1,0 +1,5 @@
+[ORION-04] Backend API
+
+The backend is implemented with FastAPI.
+It exposes regular HTTP endpoints for application operations and WebSocket endpoints for real-time status updates.
+Business logic remains in the Python backend rather than in the desktop client.

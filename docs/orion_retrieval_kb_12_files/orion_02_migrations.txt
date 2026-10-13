@@ -1,0 +1,5 @@
+[ORION-02] Database migrations
+
+Schema changes are managed with Alembic.
+Migrations run as a separate deployment step before the application processes are started.
+The API process must never apply migrations automatically during startup.

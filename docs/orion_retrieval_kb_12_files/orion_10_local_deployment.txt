@@ -1,0 +1,5 @@
+[ORION-10] Local deployment
+
+The local Docker Compose stack contains api, worker, postgres, redis, and minio services.
+After changing backend environment variables, the api and worker services should be recreated.
+The database and object-storage services do not need to be restarted for an application-only configuration change.

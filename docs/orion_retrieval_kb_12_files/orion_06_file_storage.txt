@@ -1,0 +1,5 @@
+[ORION-06] File storage
+
+Uploaded binary files are stored in MinIO object storage, not in PostgreSQL.
+The application uses the bucket named orion-uploads.
+PostgreSQL stores only file metadata and the object key needed to retrieve the binary content.

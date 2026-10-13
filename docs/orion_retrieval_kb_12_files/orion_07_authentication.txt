@@ -1,0 +1,5 @@
+[ORION-07] Authentication
+
+Project Orion uses JWT-based authentication.
+Access tokens expire after 15 minutes, while refresh tokens remain valid for 7 days.
+A refresh token is used to obtain a new access token without asking the user to sign in again.

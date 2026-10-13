@@ -1,0 +1,5 @@
+[ORION-03] Vector search
+
+Semantic search is implemented with the pgvector extension inside PostgreSQL.
+Knowledge chunks are stored with normalized embedding vectors and ranked with cosine similarity.
+The search layer returns the nearest matching chunks to the caller.

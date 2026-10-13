@@ -1,0 +1,5 @@
+[ORION-12] Retention policy
+
+Audit records are retained for 90 days.
+Temporary uploaded files that were never attached to a project are deleted after 24 hours.
+Permanent project files are not removed by this cleanup job.

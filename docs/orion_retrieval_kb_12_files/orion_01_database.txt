@@ -1,0 +1,5 @@
+[ORION-01] Primary database
+
+Project Orion stores durable application data in PostgreSQL.
+SQLite is not used in production.
+The database is the authoritative store for users, projects, task metadata, and audit records.

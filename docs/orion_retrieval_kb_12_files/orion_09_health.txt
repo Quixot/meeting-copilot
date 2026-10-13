@@ -1,0 +1,5 @@
+[ORION-09] Health and observability
+
+Infrastructure monitoring should probe the /health endpoint.
+The endpoint reports whether the API process is alive and whether required backend dependencies are reachable.
+Application logs are emitted as structured JSON.

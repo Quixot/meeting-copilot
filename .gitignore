@@ -49,3 +49,8 @@ backend/data/stt_benchmark_ru/*
 /backend/data/stt_benchmark/manifest.jsonl
 /backend/data/stt_benchmark/results/
 /backend/data/stt_debug/
+
+# Retrieval benchmark fixtures are tracked; generated measurements stay local.
+!backend/data/retrieval_benchmark/
+backend/data/retrieval_benchmark/*
+!backend/data/retrieval_benchmark/manifest.jsonl
