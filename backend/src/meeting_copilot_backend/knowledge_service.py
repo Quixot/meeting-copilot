@@ -13,6 +13,11 @@ from meeting_copilot_backend.chunking import ExtractedUnit, chunk_units
 from meeting_copilot_backend.embeddings import EmbeddingService
 from meeting_copilot_backend.knowledge_config import KnowledgeConfig
 from meeting_copilot_backend.knowledge_models import Document, DocumentChunk
+from meeting_copilot_backend.vector_space import (
+    VectorSpaceMismatch,
+    ensure_vector_space,
+    vector_metadata,
+)
 
 
 class DuplicateDocumentError(ValueError):
@@ -58,8 +63,9 @@ class DocumentIngestionService:
             chunks = chunk_units(units)
             if not chunks:
                 raise ValueError("No extractable text was found in this document.")
-            vectors = await self.embeddings.embed([chunk.text for chunk in chunks])
+            vectors = await self.embeddings.embed_documents([chunk.text for chunk in chunks])
             async with session.begin():
+                await ensure_vector_space(session, self.embeddings.profile, writing=True)
                 session.add(document)
                 self.config.storage_dir.mkdir(parents=True, exist_ok=True)
                 stored_path.write_bytes(data)
@@ -71,7 +77,10 @@ class DocumentIngestionService:
                         embedding=vector,
                         page_number=chunk.page_number,
                         section=chunk.section,
-                        metadata_={"filename": safe_name},
+                        metadata_={
+                            "filename": safe_name,
+                            **vector_metadata(self.embeddings.profile),
+                        },
                     )
                     for chunk, vector in zip(chunks, vectors, strict=True)
                 ]
@@ -79,6 +88,9 @@ class DocumentIngestionService:
                 document.status = "ready"
             await session.refresh(document)
             return document
+        except VectorSpaceMismatch:
+            self._remove_stored_original(stored_path)
+            raise
         except IntegrityError as error:
             self._remove_stored_original(stored_path)
             raise DuplicateDocumentError("An identical document is already indexed.") from error

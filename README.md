@@ -127,18 +127,25 @@ uv run ruff check .
 
 ## Local embedding model setup
 
-Knowledge Base embeddings use `BAAI/bge-small-en-v1.5`. By default the backend resolves this model by ID on first use. To make normal backend operation independent of Hugging Face/network access, download a self-contained local copy once from WSL2:
+Knowledge Base embeddings now use `intfloat/multilingual-e5-small` (384 dimensions,
+normalized, `query: ` / `passage: ` prefixes). **Existing BGE chunks must be
+explicitly re-embedded before searching or ingesting with E5.** Follow the
+[migration and rollback guide](docs/embedding_migration.md). Startup never rewrites
+vectors. Local-only loading is the default. If a complete local copy is needed,
+download it once from WSL2:
 
 ```bash
 cd backend
 uv run meeting-copilot-models download \
-  --destination ~/.meeting-copilot/models/bge-small-en-v1.5
+  --model-id intfloat/multilingual-e5-small \
+  --destination ~/.meeting-copilot/models/multilingual-e5-small
 ```
 
 For local desktop development, start the backend with the local model only and optional background warmup enabled:
 
 ```bash
-export EMBEDDING_MODEL_PATH=~/.meeting-copilot/models/bge-small-en-v1.5
+export EMBEDDING_MODEL_ID=intfloat/multilingual-e5-small
+export EMBEDDING_MODEL_PATH=~/.meeting-copilot/models/multilingual-e5-small
 export EMBEDDING_MODEL_LOCAL_ONLY=true
 export EMBEDDING_WARMUP_ON_STARTUP=true
 uv run uvicorn meeting_copilot_backend.main:app --app-dir src --reload --host 0.0.0.0 --port 8765
@@ -154,7 +161,7 @@ and never resolves a Hugging Face model ID:
 
 ```bash
 HF_HUB_OFFLINE=1 uv run meeting-copilot-models diagnose \
-  --model-path ~/.meeting-copilot/models/bge-small-en-v1.5
+  --model-path ~/.meeting-copilot/models/multilingual-e5-small
 ```
 
 It reports import, construction, and first/second-encode timings separately.

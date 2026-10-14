@@ -27,9 +27,11 @@ class FakeModel:
         *,
         normalize_embeddings: bool,
         batch_size: int,
+        prompt: str,
     ) -> FakeArray:
         self.encode_calls.append((texts, normalize_embeddings, batch_size))
-        return FakeArray([[1.0] for _ in texts])
+        assert prompt == ""
+        return FakeArray([[1.0] + [0.0] * 383 for _ in texts])
 
 
 @pytest.fixture
@@ -60,7 +62,7 @@ def test_local_path_loads_without_model_id_resolution(
         KnowledgeConfig(embedding_model="BAAI/bge-small-en-v1.5", embedding_model_path=local_model)
     )
 
-    assert embedder.embed(["document"]) == [[1.0]]
+    assert embedder.embed(["document"]) == [[1.0] + [0.0] * 383]
     assert calls == [(str(local_model), True)]
     assert model.encode_calls == [([""], True, 1), (["document"], True, 32)]
 
@@ -69,11 +71,13 @@ def test_model_id_fallback_allows_normal_bootstrap(
     sentence_transformer: tuple[list[tuple[str, bool]], FakeModel],
 ) -> None:
     calls, _ = sentence_transformer
-    embedder = SentenceTransformerEmbedder(KnowledgeConfig(embedding_model="example/model"))
+    embedder = SentenceTransformerEmbedder(
+        KnowledgeConfig(embedding_model="BAAI/bge-small-en-v1.5", embedding_model_local_only=False)
+    )
 
     embedder.embed(["document"])
 
-    assert calls == [("example/model", False)]
+    assert calls == [("BAAI/bge-small-en-v1.5", False)]
 
 
 def test_local_only_missing_directory_fails_clearly(tmp_path: Path) -> None:
@@ -96,12 +100,12 @@ def test_local_only_model_id_has_no_network_fallback(monkeypatch: pytest.MonkeyP
         sys.modules, "sentence_transformers", SimpleNamespace(SentenceTransformer=construct)
     )
     embedder = SentenceTransformerEmbedder(
-        KnowledgeConfig(embedding_model="example/model", embedding_model_local_only=True)
+        KnowledgeConfig(embedding_model="BAAI/bge-small-en-v1.5", embedding_model_local_only=True)
     )
 
     with pytest.raises(RuntimeError, match="could not be loaded locally"):
         embedder.embed(["document"])
-    assert calls == [("example/model", True)]
+    assert calls == [("BAAI/bge-small-en-v1.5", True)]
 
 
 @pytest.mark.anyio
@@ -110,13 +114,17 @@ async def test_embedding_service_loads_the_singleton_once_under_concurrency(
 ) -> None:
     calls, _ = sentence_transformer
     service = EmbeddingService(
-        SentenceTransformerEmbedder(KnowledgeConfig(embedding_model="example/model"))
+        SentenceTransformerEmbedder(
+            KnowledgeConfig(
+                embedding_model="BAAI/bge-small-en-v1.5", embedding_model_local_only=False
+            )
+        )
     )
 
     results = await asyncio.gather(service.embed(["one"]), service.embed(["two"]))
 
-    assert results == [[[1.0]], [[1.0]]]
-    assert calls == [("example/model", False)]
+    assert results == [[[1.0] + [0.0] * 383], [[1.0] + [0.0] * 383]]
+    assert calls == [("BAAI/bge-small-en-v1.5", False)]
 
 
 @pytest.mark.anyio
@@ -125,13 +133,17 @@ async def test_embedding_service_warmup_reuses_the_loaded_model(
 ) -> None:
     calls, model = sentence_transformer
     service = EmbeddingService(
-        SentenceTransformerEmbedder(KnowledgeConfig(embedding_model="example/model"))
+        SentenceTransformerEmbedder(
+            KnowledgeConfig(
+                embedding_model="BAAI/bge-small-en-v1.5", embedding_model_local_only=False
+            )
+        )
     )
 
     await service.warmup()
     await service.embed(["document"])
 
-    assert calls == [("example/model", False)]
+    assert calls == [("BAAI/bge-small-en-v1.5", False)]
     assert model.encode_calls == [([""], True, 1), ([""], True, 32), (["document"], True, 32)]
 
 
@@ -141,12 +153,16 @@ async def test_warmup_and_first_request_share_one_singleton_load(
 ) -> None:
     calls, _ = sentence_transformer
     service = EmbeddingService(
-        SentenceTransformerEmbedder(KnowledgeConfig(embedding_model="example/model"))
+        SentenceTransformerEmbedder(
+            KnowledgeConfig(
+                embedding_model="BAAI/bge-small-en-v1.5", embedding_model_local_only=False
+            )
+        )
     )
 
     await asyncio.gather(service.warmup(), service.embed(["document"]))
 
-    assert calls == [("example/model", False)]
+    assert calls == [("BAAI/bge-small-en-v1.5", False)]
 
 
 def test_embedding_warmup_setting_defaults_to_disabled(

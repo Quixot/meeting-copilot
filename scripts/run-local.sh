@@ -27,6 +27,8 @@ config_keys=(
   SUGGESTION_MODEL SUGGESTION_API_KEY SUGGESTION_TIMEOUT_SECONDS STT_PROFILE
   STT_WARMUP_ON_STARTUP STT_MODEL STT_DEVICE STT_COMPUTE_TYPE STT_LANGUAGE
   STT_BEAM_SIZE STT_HOTWORDS VAD_PROVIDER
+  EMBEDDING_MODEL_ID EMBEDDING_MODEL_PATH EMBEDDING_MODEL_LOCAL_ONLY
+  EMBEDDING_WARMUP_ON_STARTUP
 )
 declare -A exported_values=()
 for key in "${config_keys[@]}"; do
@@ -79,6 +81,11 @@ export SUGGESTION_TIMEOUT_SECONDS="${SUGGESTION_TIMEOUT_SECONDS:-20}"
 export STT_PROFILE="${STT_PROFILE:-cuda}"
 export STT_WARMUP_ON_STARTUP="${STT_WARMUP_ON_STARTUP:-true}"
 export VAD_PROVIDER="${VAD_PROVIDER:-hybrid}"
+export EMBEDDING_MODEL_ID="${EMBEDDING_MODEL_ID:-intfloat/multilingual-e5-small}"
+if [[ ! -v EMBEDDING_MODEL_PATH && "${EMBEDDING_MODEL_ID}" == "intfloat/multilingual-e5-small" ]]; then
+  export EMBEDDING_MODEL_PATH="${HOME}/.meeting-copilot/models/multilingual-e5-small"
+fi
+export EMBEDDING_MODEL_LOCAL_ONLY="${EMBEDDING_MODEL_LOCAL_ONLY:-true}"
 
 if [[ -z "${SUGGESTION_BASE_URL:-}" ]]; then
   lm_studio_host="$(ip route | awk '/default/ {print $3; exit}')"
@@ -143,6 +150,8 @@ echo "Meeting Copilot local environment"
 echo "  Python: ${actual_python}"
 echo "  Backend venv: ${UV_PROJECT_ENVIRONMENT}"
 echo "  Database: configured"
+echo "  Embedding model: ${EMBEDDING_MODEL_ID}"
+echo "  Embedding source: ${EMBEDDING_MODEL_PATH:-model-id/cache}"
 echo "  Suggestion provider: ${SUGGESTION_PROVIDER}"
 echo "  LM Studio: ${SUGGESTION_BASE_URL}"
 echo "  Suggestion model: ${SUGGESTION_MODEL}"

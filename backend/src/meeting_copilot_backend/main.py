@@ -21,6 +21,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from meeting_copilot_backend.audio_ingestion import AudioIngestor, VADConfig
 from meeting_copilot_backend.context_retrieval import MeetingContextRetriever
+from meeting_copilot_backend.embedding_profiles import profile_from_config
 from meeting_copilot_backend.embeddings import EmbeddingService, SentenceTransformerEmbedder
 from meeting_copilot_backend.knowledge_config import KnowledgeConfig
 from meeting_copilot_backend.knowledge_database import get_session, sessions
@@ -39,6 +40,7 @@ from meeting_copilot_backend.transcription import (
     TranscriptionConfig,
     TranscriptionService,
 )
+from meeting_copilot_backend.vector_space import VectorSpaceMismatch
 
 logger = logging.getLogger(__name__)
 context_logger = logging.getLogger("meeting_copilot_backend.context")
@@ -154,6 +156,17 @@ async def stop_transcription_warmup(application: FastAPI) -> None:
 
 @asynccontextmanager
 async def lifespan(application: FastAPI) -> AsyncIterator[None]:
+    profile = profile_from_config(knowledge_config)
+    logging.getLogger("meeting_copilot_backend.embeddings").info(
+        "Embedding policy model=%s dimensions=%s source=%s query_prefix=%r "
+        "document_prefix=%r normalize=%s",
+        profile.model_id,
+        profile.dimensions,
+        profile.local_path or "model-id/cache",
+        profile.query_prefix,
+        profile.document_prefix,
+        profile.normalize,
+    )
     schedule_embedding_warmup(
         application,
         embedding_service,
@@ -219,7 +232,10 @@ async def upload_document(
 
 @app.post("/api/knowledge/search", response_model=list[SearchResult])
 async def search_knowledge(request: SearchRequest, session: AsyncSession = Depends(get_session)):
-    return await retrieval_service.search(request.query, request.limit, session)
+    try:
+        return await retrieval_service.search(request.query, request.limit, session)
+    except VectorSpaceMismatch as error:
+        raise HTTPException(409, str(error)) from error
 
 
 @app.get("/api/knowledge/documents", response_model=list[DocumentResponse])

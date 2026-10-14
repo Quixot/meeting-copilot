@@ -25,6 +25,7 @@ not the standard development URL. Never put credentials in committed reports.
 ```bash
 cd /mnt/c/dev/meeting-copilot/backend
 export UV_PROJECT_ENVIRONMENT="$HOME/.venvs/meeting-copilot-backend"
+export EMBEDDING_MODEL_ID=BAAI/bge-small-en-v1.5
 export EMBEDDING_MODEL_PATH="$HOME/.meeting-copilot/models/bge-small-en-v1.5"
 export EMBEDDING_MODEL_LOCAL_ONLY=true
 HF_HUB_OFFLINE=1 uv run meeting-copilot-retrieval-benchmark \
@@ -59,3 +60,9 @@ establish general multilingual adequacy or justify production threshold changes.
 
 Review JSON/CSV/Markdown results before selecting any next experiment. No real
 model run is performed automatically by the test suite.
+
+After Milestone 12H, production defaults to E5. This historical BGE/DB benchmark
+requires an explicitly BGE-selected and BGE-rebuilt/tagged corpus; mismatches and
+untagged legacy vectors are rejected. Do not rebuild the development KB just to
+repeat this measurement: use the database-free 12G comparison or a separate isolated
+`*_test` database. Existing measured report files remain unchanged.

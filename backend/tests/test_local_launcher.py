@@ -20,3 +20,13 @@ def test_local_launcher_supports_opt_in_russian_cuda_profile() -> None:
     assert 'stt_model="${STT_MODEL:-large-v3-turbo}"' in contents
     assert 'stt_language="${STT_LANGUAGE-ru}"' in contents
     assert 'echo "  STT hotwords: ${STT_HOTWORDS:-none}"' in contents
+
+
+def test_local_launcher_explicitly_defaults_to_cached_e5_without_reembedding() -> None:
+    contents = (Path(__file__).parents[2] / "scripts" / "run-local.sh").read_text()
+    assert (
+        'export EMBEDDING_MODEL_ID="${EMBEDDING_MODEL_ID:-intfloat/multilingual-e5-small}"'
+        in contents
+    )
+    assert "${HOME}/.meeting-copilot/models/multilingual-e5-small" in contents
+    assert "meeting-copilot-kb-reembed" not in contents

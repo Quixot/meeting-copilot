@@ -5,6 +5,7 @@ from uuid import UUID
 
 import pytest
 
+from meeting_copilot_backend.embedding_profiles import BGE_PROFILE
 from meeting_copilot_backend.embeddings import QUERY_PREFIX, EmbeddingService
 from meeting_copilot_backend.knowledge_models import DocumentChunk
 from meeting_copilot_backend.knowledge_schemas import SearchResult
@@ -201,11 +202,14 @@ async def test_production_prefix_distance_conversion_and_query_order_are_reused(
     )
 
     class FakeSession:
+        async def scalar(self, statement: object) -> None:
+            return None
+
         async def execute(self, statement: object) -> list[tuple[object, str, float]]:
             statements.append(str(statement))
             return [(chunk, "expected.txt", 0.25)]  # Production SQL returns distance.
 
-    service = RetrievalService(EmbeddingService(FakeEmbedder()))
+    service = RetrievalService(EmbeddingService(FakeEmbedder(), BGE_PROFILE))
     measured = await run_queries([pair()], service, FakeSession())
     assert encoded == [QUERY_PREFIX + "EN query", QUERY_PREFIX + "RU query"]
     assert all(row["rank_1_similarity"] == 0.75 for row in measured)

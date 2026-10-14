@@ -1,5 +1,5 @@
 import os
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 
@@ -20,8 +20,14 @@ class KnowledgeConfig:
     )
     storage_dir: Path = Path(os.getenv("KNOWLEDGE_STORAGE_DIR", "data/uploads"))
     max_upload_bytes: int = 20 * 1024 * 1024
-    embedding_model: str = os.getenv("EMBEDDING_MODEL_ID", "BAAI/bge-small-en-v1.5")
-    embedding_model_path: Path | None = _optional_path("EMBEDDING_MODEL_PATH")
-    embedding_model_local_only: bool = _environment_flag("EMBEDDING_MODEL_LOCAL_ONLY")
+    embedding_model: str = field(
+        default_factory=lambda: os.getenv("EMBEDDING_MODEL_ID", "intfloat/multilingual-e5-small")
+    )
+    embedding_model_path: Path | None = field(
+        default_factory=lambda: _optional_path("EMBEDDING_MODEL_PATH")
+    )
+    embedding_model_local_only: bool = field(
+        default_factory=lambda: _environment_flag("EMBEDDING_MODEL_LOCAL_ONLY", True)
+    )
     embedding_warmup_on_startup: bool = _environment_flag("EMBEDDING_WARMUP_ON_STARTUP")
     embedding_dimensions: int = 384

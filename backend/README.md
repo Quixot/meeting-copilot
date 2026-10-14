@@ -18,3 +18,18 @@ cd /mnt/c/dev/meeting-copilot
 ./scripts/run-local.sh
 
 C:\dev\meeting-copilot\scripts\run-desktop.cmd
+
+
+
+#DB backup:
+
+cd /mnt/c/dev/meeting-copilot
+
+mkdir -p backups
+
+docker compose exec -T postgres \
+  pg_dump \
+  -U meeting_copilot \
+  -d meeting_copilot \
+  -Fc \
+  > "backups/meeting_copilot_before_e5_$(date +%Y%m%d_%H%M%S).dump"

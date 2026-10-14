@@ -3,6 +3,7 @@ from pathlib import Path
 import pytest
 from sqlalchemy import text
 
+from meeting_copilot_backend.embedding_profiles import BGE_PROFILE
 from meeting_copilot_backend.embeddings import EmbeddingService
 from meeting_copilot_backend.knowledge_config import KnowledgeConfig
 from meeting_copilot_backend.knowledge_database import engine, sessions
@@ -56,7 +57,7 @@ async def test_retrieval_ranks_nearest_ready_document(
         }
     )
     service = DocumentIngestionService(
-        EmbeddingService(embedder),
+        EmbeddingService(embedder, BGE_PROFILE),
         KnowledgeConfig(storage_dir=isolated_database / "uploads"),
     )
     async with sessions() as session:
@@ -64,7 +65,9 @@ async def test_retrieval_ranks_nearest_ready_document(
     async with sessions() as session:
         await service.ingest("farther.txt", "text/plain", b"farther", session)
     async with sessions() as session:
-        results = await RetrievalService(EmbeddingService(embedder)).search(query, 5, session)
+        results = await RetrievalService(EmbeddingService(embedder, BGE_PROFILE)).search(
+            query, 5, session
+        )
 
     assert [result.document_id for result in results] == [nearest.id, results[1].document_id]
     assert results[0].similarity == pytest.approx(1.0)

@@ -22,6 +22,12 @@ When a development agent is operating from WSL2, it must launch or test the desk
 
 ## Responsibilities
 
+Production Knowledge Base vectors use multilingual E5-small with explicit query
+and passage prefixes and a shared typed embedding profile. Each chunk's existing
+metadata records its vector-space identity. Legacy/mismatched vectors are rejected;
+an operator-only atomic re-embedding CLI migrates stored texts without changing IDs
+or chunking. See [migration and rollback](embedding_migration.md).
+
 - Python owns business logic and future AI-related work.
 - Electron is the small desktop and operating-system integration shell.
 - React owns presentation and backend connection status.
