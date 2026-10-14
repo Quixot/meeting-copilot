@@ -1,5 +1,9 @@
 # Isolated English/Russian retrieval benchmark
 
+For the separate, database-free BGE/E5 full-rank comparison, see
+[Milestone 12G](embedding_model_comparison.md). The 12F command and outputs remain
+unchanged.
+
 This measurement-only CLI calls the existing `RetrievalService.search` once per
 query, with limit 3. It reuses normalized BGE embeddings, the production English
 query instruction (also for Russian queries), pgvector cosine distance ranking,
