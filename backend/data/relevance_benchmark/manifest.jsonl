@@ -1,0 +1,84 @@
+{"query_id":"Q01","language":"en","query":"Where are the application's persistent records stored?","relevant":true,"kind":"positive","document":"orion_01_database.txt"}
+{"query_id":"Q01","language":"en","query":"Where are the application's persistent records stored?","relevant":false,"kind":"hard_negative","document":"orion_06_file_storage.txt"}
+{"query_id":"Q01","language":"ru","query":"Где хранятся постоянные данные приложения?","relevant":true,"kind":"positive","document":"orion_01_database.txt"}
+{"query_id":"Q01","language":"ru","query":"Где хранятся постоянные данные приложения?","relevant":false,"kind":"hard_negative","document":"orion_06_file_storage.txt"}
+{"query_id":"Q02","language":"en","query":"When should database schema changes be applied relative to application startup?","relevant":true,"kind":"positive","document":"orion_02_migrations.txt"}
+{"query_id":"Q02","language":"en","query":"When should database schema changes be applied relative to application startup?","relevant":false,"kind":"hard_negative","document":"orion_01_database.txt"}
+{"query_id":"Q02","language":"ru","query":"Когда должны применяться изменения схемы базы данных относительно запуска приложения?","relevant":true,"kind":"positive","document":"orion_02_migrations.txt"}
+{"query_id":"Q02","language":"ru","query":"Когда должны применяться изменения схемы базы данных относительно запуска приложения?","relevant":false,"kind":"hard_negative","document":"orion_10_local_deployment.txt"}
+{"query_id":"Q03","language":"en","query":"How does the system find the most semantically similar knowledge chunks?","relevant":true,"kind":"positive","document":"orion_03_vector_search.txt"}
+{"query_id":"Q03","language":"en","query":"How does the system find the most semantically similar knowledge chunks?","relevant":false,"kind":"hard_negative","document":"orion_11_search_limit.txt"}
+{"query_id":"Q03","language":"ru","query":"Как система находит наиболее семантически похожие фрагменты знаний?","relevant":true,"kind":"positive","document":"orion_03_vector_search.txt"}
+{"query_id":"Q03","language":"ru","query":"Как система находит наиболее семантически похожие фрагменты знаний?","relevant":false,"kind":"hard_negative","document":"orion_11_search_limit.txt"}
+{"query_id":"Q04","language":"en","query":"Which backend component provides both request-response APIs and real-time connections?","relevant":true,"kind":"positive","document":"orion_04_backend_api.txt"}
+{"query_id":"Q04","language":"en","query":"Which backend component provides both request-response APIs and real-time connections?","relevant":false,"kind":"hard_negative","document":"orion_10_local_deployment.txt"}
+{"query_id":"Q04","language":"ru","query":"Какой backend-компонент предоставляет обычные запросы к API и соединения в реальном времени?","relevant":true,"kind":"positive","document":"orion_04_backend_api.txt"}
+{"query_id":"Q04","language":"ru","query":"Какой backend-компонент предоставляет обычные запросы к API и соединения в реальном времени?","relevant":false,"kind":"hard_negative","document":"orion_10_local_deployment.txt"}
+{"query_id":"Q05","language":"en","query":"How many values are stored in one text embedding vector?","relevant":true,"kind":"positive","document":"orion_05_embeddings.txt"}
+{"query_id":"Q05","language":"en","query":"How many values are stored in one text embedding vector?","relevant":false,"kind":"hard_negative","document":"orion_03_vector_search.txt"}
+{"query_id":"Q05","language":"ru","query":"Сколько значений содержит один embedding-вектор текста?","relevant":true,"kind":"positive","document":"orion_05_embeddings.txt"}
+{"query_id":"Q05","language":"ru","query":"Сколько значений содержит один embedding-вектор текста?","relevant":false,"kind":"hard_negative","document":"orion_03_vector_search.txt"}
+{"query_id":"Q06","language":"en","query":"Where are uploaded binary files kept?","relevant":true,"kind":"positive","document":"orion_06_file_storage.txt"}
+{"query_id":"Q06","language":"en","query":"Where are uploaded binary files kept?","relevant":false,"kind":"hard_negative","document":"orion_12_retention.txt"}
+{"query_id":"Q06","language":"ru","query":"Где хранятся загруженные бинарные файлы?","relevant":true,"kind":"positive","document":"orion_06_file_storage.txt"}
+{"query_id":"Q06","language":"ru","query":"Где хранятся загруженные бинарные файлы?","relevant":false,"kind":"hard_negative","document":"orion_01_database.txt"}
+{"query_id":"Q07","language":"en","query":"How long does a user's short-lived authentication token remain valid?","relevant":true,"kind":"positive","document":"orion_07_authentication.txt"}
+{"query_id":"Q07","language":"en","query":"How long does a user's short-lived authentication token remain valid?","relevant":false,"kind":"hard_negative","document":"orion_12_retention.txt"}
+{"query_id":"Q07","language":"ru","query":"Сколько времени действует короткоживущий токен аутентификации пользователя?","relevant":true,"kind":"positive","document":"orion_07_authentication.txt"}
+{"query_id":"Q07","language":"ru","query":"Сколько времени действует короткоживущий токен аутентификации пользователя?","relevant":false,"kind":"hard_negative","document":"orion_12_retention.txt"}
+{"query_id":"Q08","language":"en","query":"What executes tasks that are too expensive to run inside an HTTP request?","relevant":true,"kind":"positive","document":"orion_08_background_jobs.txt"}
+{"query_id":"Q08","language":"en","query":"What executes tasks that are too expensive to run inside an HTTP request?","relevant":false,"kind":"hard_negative","document":"orion_04_backend_api.txt"}
+{"query_id":"Q08","language":"ru","query":"Что выполняет задачи, которые слишком тяжёлые для выполнения внутри HTTP-запроса?","relevant":true,"kind":"positive","document":"orion_08_background_jobs.txt"}
+{"query_id":"Q08","language":"ru","query":"Что выполняет задачи, которые слишком тяжёлые для выполнения внутри HTTP-запроса?","relevant":false,"kind":"hard_negative","document":"orion_11_search_limit.txt"}
+{"query_id":"Q09","language":"en","query":"Which endpoint should infrastructure monitoring call to check whether the service is healthy?","relevant":true,"kind":"positive","document":"orion_09_health.txt"}
+{"query_id":"Q09","language":"en","query":"Which endpoint should infrastructure monitoring call to check whether the service is healthy?","relevant":false,"kind":"hard_negative","document":"orion_10_local_deployment.txt"}
+{"query_id":"Q09","language":"ru","query":"Какой endpoint должен вызывать мониторинг инфраструктуры, чтобы проверить состояние сервиса?","relevant":true,"kind":"positive","document":"orion_09_health.txt"}
+{"query_id":"Q09","language":"ru","query":"Какой endpoint должен вызывать мониторинг инфраструктуры, чтобы проверить состояние сервиса?","relevant":false,"kind":"hard_negative","document":"orion_10_local_deployment.txt"}
+{"query_id":"Q10","language":"en","query":"After changing backend environment variables, which local services need to be recreated?","relevant":true,"kind":"positive","document":"orion_10_local_deployment.txt"}
+{"query_id":"Q10","language":"en","query":"After changing backend environment variables, which local services need to be recreated?","relevant":false,"kind":"hard_negative","document":"orion_04_backend_api.txt"}
+{"query_id":"Q10","language":"ru","query":"Какие локальные сервисы нужно пересоздать после изменения переменных окружения backend?","relevant":true,"kind":"positive","document":"orion_10_local_deployment.txt"}
+{"query_id":"Q10","language":"ru","query":"Какие локальные сервисы нужно пересоздать после изменения переменных окружения backend?","relevant":false,"kind":"hard_negative","document":"orion_04_backend_api.txt"}
+{"query_id":"Q11","language":"en","query":"How many semantic-search results are returned by default?","relevant":true,"kind":"positive","document":"orion_11_search_limit.txt"}
+{"query_id":"Q11","language":"en","query":"How many semantic-search results are returned by default?","relevant":false,"kind":"hard_negative","document":"orion_03_vector_search.txt"}
+{"query_id":"Q11","language":"ru","query":"Сколько результатов семантического поиска возвращается по умолчанию?","relevant":true,"kind":"positive","document":"orion_11_search_limit.txt"}
+{"query_id":"Q11","language":"ru","query":"Сколько результатов семантического поиска возвращается по умолчанию?","relevant":false,"kind":"hard_negative","document":"orion_03_vector_search.txt"}
+{"query_id":"Q12","language":"en","query":"When are unattached temporary uploads removed?","relevant":true,"kind":"positive","document":"orion_12_retention.txt"}
+{"query_id":"Q12","language":"en","query":"When are unattached temporary uploads removed?","relevant":false,"kind":"hard_negative","document":"orion_06_file_storage.txt"}
+{"query_id":"Q12","language":"ru","query":"Когда удаляются временные загруженные файлы, которые не были прикреплены к проекту?","relevant":true,"kind":"positive","document":"orion_12_retention.txt"}
+{"query_id":"Q12","language":"ru","query":"Когда удаляются временные загруженные файлы, которые не были прикреплены к проекту?","relevant":false,"kind":"hard_negative","document":"orion_01_database.txt"}
+{"query_id":"N01","language":"en","query":"How does the transcript quality gate work?","relevant":false,"kind":"no_answer","candidate_rank":1}
+{"query_id":"N01","language":"en","query":"How does the transcript quality gate work?","relevant":false,"kind":"no_answer","candidate_rank":2}
+{"query_id":"N01","language":"en","query":"How does the transcript quality gate work?","relevant":false,"kind":"no_answer","candidate_rank":3}
+{"query_id":"N02","language":"en","query":"What happens when hybrid VAD rejects an audio segment?","relevant":false,"kind":"no_answer","candidate_rank":1}
+{"query_id":"N02","language":"en","query":"What happens when hybrid VAD rejects an audio segment?","relevant":false,"kind":"no_answer","candidate_rank":2}
+{"query_id":"N02","language":"en","query":"What happens when hybrid VAD rejects an audio segment?","relevant":false,"kind":"no_answer","candidate_rank":3}
+{"query_id":"N03","language":"en","query":"Which model is used for English transcription?","relevant":false,"kind":"no_answer","candidate_rank":1}
+{"query_id":"N03","language":"en","query":"Which model is used for English transcription?","relevant":false,"kind":"no_answer","candidate_rank":2}
+{"query_id":"N03","language":"en","query":"Which model is used for English transcription?","relevant":false,"kind":"no_answer","candidate_rank":3}
+{"query_id":"N04","language":"en","query":"How does suggestion debounce work?","relevant":false,"kind":"no_answer","candidate_rank":1}
+{"query_id":"N04","language":"en","query":"How does suggestion debounce work?","relevant":false,"kind":"no_answer","candidate_rank":2}
+{"query_id":"N04","language":"en","query":"How does suggestion debounce work?","relevant":false,"kind":"no_answer","candidate_rank":3}
+{"query_id":"N05","language":"en","query":"Which cloud provider hosts Meeting Copilot in production?","relevant":false,"kind":"no_answer","candidate_rank":1}
+{"query_id":"N05","language":"en","query":"Which cloud provider hosts Meeting Copilot in production?","relevant":false,"kind":"no_answer","candidate_rank":2}
+{"query_id":"N05","language":"en","query":"Which cloud provider hosts Meeting Copilot in production?","relevant":false,"kind":"no_answer","candidate_rank":3}
+{"query_id":"N06","language":"en","query":"Which payment provider does the application use?","relevant":false,"kind":"no_answer","candidate_rank":1}
+{"query_id":"N06","language":"en","query":"Which payment provider does the application use?","relevant":false,"kind":"no_answer","candidate_rank":2}
+{"query_id":"N06","language":"en","query":"Which payment provider does the application use?","relevant":false,"kind":"no_answer","candidate_rank":3}
+{"query_id":"N01","language":"ru","query":"Как работает Transcript Quality Gate?","relevant":false,"kind":"no_answer","candidate_rank":1}
+{"query_id":"N01","language":"ru","query":"Как работает Transcript Quality Gate?","relevant":false,"kind":"no_answer","candidate_rank":2}
+{"query_id":"N01","language":"ru","query":"Как работает Transcript Quality Gate?","relevant":false,"kind":"no_answer","candidate_rank":3}
+{"query_id":"N02","language":"ru","query":"Что происходит, если hybrid VAD отклоняет аудиосегмент?","relevant":false,"kind":"no_answer","candidate_rank":1}
+{"query_id":"N02","language":"ru","query":"Что происходит, если hybrid VAD отклоняет аудиосегмент?","relevant":false,"kind":"no_answer","candidate_rank":2}
+{"query_id":"N02","language":"ru","query":"Что происходит, если hybrid VAD отклоняет аудиосегмент?","relevant":false,"kind":"no_answer","candidate_rank":3}
+{"query_id":"N03","language":"ru","query":"Какая модель используется для английской транскрипции?","relevant":false,"kind":"no_answer","candidate_rank":1}
+{"query_id":"N03","language":"ru","query":"Какая модель используется для английской транскрипции?","relevant":false,"kind":"no_answer","candidate_rank":2}
+{"query_id":"N03","language":"ru","query":"Какая модель используется для английской транскрипции?","relevant":false,"kind":"no_answer","candidate_rank":3}
+{"query_id":"N04","language":"ru","query":"Как работает задержка перед генерацией Suggestions?","relevant":false,"kind":"no_answer","candidate_rank":1}
+{"query_id":"N04","language":"ru","query":"Как работает задержка перед генерацией Suggestions?","relevant":false,"kind":"no_answer","candidate_rank":2}
+{"query_id":"N04","language":"ru","query":"Как работает задержка перед генерацией Suggestions?","relevant":false,"kind":"no_answer","candidate_rank":3}
+{"query_id":"N05","language":"ru","query":"Какой сервис электронной почты используется системой?","relevant":false,"kind":"no_answer","candidate_rank":1}
+{"query_id":"N05","language":"ru","query":"Какой сервис электронной почты используется системой?","relevant":false,"kind":"no_answer","candidate_rank":2}
+{"query_id":"N05","language":"ru","query":"Какой сервис электронной почты используется системой?","relevant":false,"kind":"no_answer","candidate_rank":3}
+{"query_id":"N06","language":"ru","query":"Какой платёжный провайдер используется приложением?","relevant":false,"kind":"no_answer","candidate_rank":1}
+{"query_id":"N06","language":"ru","query":"Какой платёжный провайдер используется приложением?","relevant":false,"kind":"no_answer","candidate_rank":2}
+{"query_id":"N06","language":"ru","query":"Какой платёжный провайдер используется приложением?","relevant":false,"kind":"no_answer","candidate_rank":3}

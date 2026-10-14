@@ -36,6 +36,7 @@ meeting-copilot-stt-debug = "meeting_copilot_backend.stt_debug:main"
 meeting-copilot-retrieval-benchmark = "meeting_copilot_backend.retrieval_benchmark:main"
 meeting-copilot-embedding-comparison = "meeting_copilot_backend.retrieval_comparison:main"
 meeting-copilot-kb-reembed = "meeting_copilot_backend.kb_reembed:main"
+meeting-copilot-relevance-benchmark = "meeting_copilot_backend.relevance_benchmark:main"
 
 [dependency-groups]
 dev = [

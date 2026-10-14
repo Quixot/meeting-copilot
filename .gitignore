@@ -54,3 +54,8 @@ backend/data/stt_benchmark_ru/*
 !backend/data/retrieval_benchmark/
 backend/data/retrieval_benchmark/*
 !backend/data/retrieval_benchmark/manifest.jsonl
+
+# Relevance benchmark recipes are tracked; resolved pairs and scores remain local.
+!backend/data/relevance_benchmark/
+backend/data/relevance_benchmark/*
+!backend/data/relevance_benchmark/manifest.jsonl
