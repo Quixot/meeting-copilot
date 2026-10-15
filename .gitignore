@@ -66,3 +66,8 @@ backend/data/relevance_calibration/*
 
 !backend/data/relevance_model_bakeoff/
 backend/data/relevance_model_bakeoff/*
+
+# Terminology benchmark references are tracked; recordings and reports stay local.
+!backend/data/stt_terminology_benchmark/
+backend/data/stt_terminology_benchmark/*
+!backend/data/stt_terminology_benchmark/manifest.jsonl

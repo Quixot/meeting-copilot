@@ -1,0 +1,46 @@
+{"id":"en_term_01","audio":"wav/en_term_01.wav","language":"en","category":"terminology","reference":"We need to know how long the access token lives.","expected_terms":["access token"]}
+{"id":"en_term_02","audio":"wav/en_term_02.wav","language":"en","category":"terminology","reference":"How do we check that the backend is alive?","expected_terms":["backend"]}
+{"id":"en_term_03","audio":"wav/en_term_03.wav","language":"en","category":"terminology","reference":"The refresh token remains valid for seven days.","expected_terms":["refresh token"]}
+{"id":"en_term_04","audio":"wav/en_term_04.wav","language":"en","category":"terminology","reference":"Run the migrations with Alembic.","expected_terms":["Alembic"]}
+{"id":"en_term_05","audio":"wav/en_term_05.wav","language":"en","category":"terminology","reference":"We use pgvector for vector search.","expected_terms":["pgvector"]}
+{"id":"en_term_06","audio":"wav/en_term_06.wav","language":"en","category":"terminology","reference":"The backend is built with FastAPI.","expected_terms":["backend","FastAPI"]}
+{"id":"en_term_07","audio":"wav/en_term_07.wav","language":"en","category":"terminology","reference":"Uploaded files are stored in MinIO.","expected_terms":["MinIO"]}
+{"id":"en_term_08","audio":"wav/en_term_08.wav","language":"en","category":"terminology","reference":"Celery runs the background jobs and Redis is the broker.","expected_terms":["Celery","Redis"]}
+{"id":"en_term_09","audio":"wav/en_term_09.wav","language":"en","category":"terminology","reference":"The services run locally with Docker Compose.","expected_terms":["Docker Compose"]}
+{"id":"en_term_10","audio":"wav/en_term_10.wav","language":"en","category":"terminology","reference":"The frontend should show the upload status before we continue.","expected_terms":["frontend"]}
+{"id":"en_term_11","audio":"wav/en_term_11.wav","language":"en","category":"terminology","reference":"Please check the PostgreSQL connection after the restart.","expected_terms":["PostgreSQL"]}
+{"id":"en_term_12","audio":"wav/en_term_12.wav","language":"en","category":"terminology","reference":"The backend should refresh the access token before it expires.","expected_terms":["backend","access token"]}
+{"id":"en_term_13","audio":"wav/en_term_13.wav","language":"en","category":"terminology","reference":"We can inspect the Redis queue while Celery is working.","expected_terms":["Redis","Celery"]}
+{"id":"en_term_14","audio":"wav/en_term_14.wav","language":"en","category":"terminology","reference":"The frontend calls FastAPI after the user signs in.","expected_terms":["frontend","FastAPI"]}
+{"id":"en_term_15","audio":"wav/en_term_15.wav","language":"en","category":"terminology","reference":"Please rotate the refresh token after the account reset.","expected_terms":["refresh token"]}
+{"id":"en_term_16","audio":"wav/en_term_16.wav","language":"en","category":"terminology","reference":"MinIO keeps the uploaded files for this project.","expected_terms":["MinIO"]}
+{"id":"en_control_01","audio":"wav/en_control_01.wav","language":"en","category":"control","reference":"We should discuss this after lunch.","expected_terms":[]}
+{"id":"en_control_02","audio":"wav/en_control_02.wav","language":"en","category":"control","reference":"Let's come back to this tomorrow.","expected_terms":[]}
+{"id":"en_control_03","audio":"wav/en_control_03.wav","language":"en","category":"control","reference":"I'm not sure this is the right solution.","expected_terms":[]}
+{"id":"en_control_04","audio":"wav/en_control_04.wav","language":"en","category":"control","reference":"We need to check the requirements first.","expected_terms":[]}
+{"id":"en_control_05","audio":"wav/en_control_05.wav","language":"en","category":"control","reference":"Could you send the notes before the next meeting?","expected_terms":[]}
+{"id":"en_control_06","audio":"wav/en_control_06.wav","language":"en","category":"control","reference":"The timeline looks reasonable to me.","expected_terms":[]}
+{"id":"en_control_07","audio":"wav/en_control_07.wav","language":"en","category":"control","reference":"We can decide after everyone has reviewed the proposal.","expected_terms":[]}
+{"id":"ru_term_01","audio":"wav/ru_term_01.wav","language":"ru","category":"terminology","reference":"Нужно понять сколько живёт access token.","expected_terms":["access token"]}
+{"id":"ru_term_02","audio":"wav/ru_term_02.wav","language":"ru","category":"terminology","reference":"Как проверить что backend жив?","expected_terms":["backend"]}
+{"id":"ru_term_03","audio":"wav/ru_term_03.wav","language":"ru","category":"terminology","reference":"Refresh token действует семь дней.","expected_terms":["refresh token"]}
+{"id":"ru_term_04","audio":"wav/ru_term_04.wav","language":"ru","category":"terminology","reference":"Миграции запускаются через Alembic.","expected_terms":["Alembic"]}
+{"id":"ru_term_05","audio":"wav/ru_term_05.wav","language":"ru","category":"terminology","reference":"Мы используем pgvector для векторного поиска.","expected_terms":["pgvector"]}
+{"id":"ru_term_06","audio":"wav/ru_term_06.wav","language":"ru","category":"terminology","reference":"Backend написан на FastAPI.","expected_terms":["backend","FastAPI"]}
+{"id":"ru_term_07","audio":"wav/ru_term_07.wav","language":"ru","category":"terminology","reference":"Файлы хранятся в MinIO.","expected_terms":["MinIO"]}
+{"id":"ru_term_08","audio":"wav/ru_term_08.wav","language":"ru","category":"terminology","reference":"Фоновые задачи выполняет Celery, а Redis используется как брокер.","expected_terms":["Celery","Redis"]}
+{"id":"ru_term_09","audio":"wav/ru_term_09.wav","language":"ru","category":"terminology","reference":"Локально сервисы запускаются через Docker Compose.","expected_terms":["Docker Compose"]}
+{"id":"ru_term_10","audio":"wav/ru_term_10.wav","language":"ru","category":"terminology","reference":"Frontend должен показать статус загрузки файла.","expected_terms":["frontend"]}
+{"id":"ru_term_11","audio":"wav/ru_term_11.wav","language":"ru","category":"terminology","reference":"После перезапуска проверьте соединение с PostgreSQL.","expected_terms":["PostgreSQL"]}
+{"id":"ru_term_12","audio":"wav/ru_term_12.wav","language":"ru","category":"terminology","reference":"Backend обновляет access token до истечения срока.","expected_terms":["backend","access token"]}
+{"id":"ru_term_13","audio":"wav/ru_term_13.wav","language":"ru","category":"terminology","reference":"Давайте проверим очередь Redis пока работает Celery.","expected_terms":["Redis","Celery"]}
+{"id":"ru_term_14","audio":"wav/ru_term_14.wav","language":"ru","category":"terminology","reference":"Frontend обращается к FastAPI после входа пользователя.","expected_terms":["frontend","FastAPI"]}
+{"id":"ru_term_15","audio":"wav/ru_term_15.wav","language":"ru","category":"terminology","reference":"После смены пароля нужно обновить refresh token.","expected_terms":["refresh token"]}
+{"id":"ru_term_16","audio":"wav/ru_term_16.wav","language":"ru","category":"terminology","reference":"В MinIO лежат загруженные документы.","expected_terms":["MinIO"]}
+{"id":"ru_control_01","audio":"wav/ru_control_01.wav","language":"ru","category":"control","reference":"Нам нужно обсудить это после обеда.","expected_terms":[]}
+{"id":"ru_control_02","audio":"wav/ru_control_02.wav","language":"ru","category":"control","reference":"Давайте вернёмся к этому вопросу завтра.","expected_terms":[]}
+{"id":"ru_control_03","audio":"wav/ru_control_03.wav","language":"ru","category":"control","reference":"Я не уверен, что это хорошее решение.","expected_terms":[]}
+{"id":"ru_control_04","audio":"wav/ru_control_04.wav","language":"ru","category":"control","reference":"Нужно сначала проверить требования.","expected_terms":[]}
+{"id":"ru_control_05","audio":"wav/ru_control_05.wav","language":"ru","category":"control","reference":"Отправьте пожалуйста заметки до следующей встречи.","expected_terms":[]}
+{"id":"ru_control_06","audio":"wav/ru_control_06.wav","language":"ru","category":"control","reference":"По срокам это выглядит разумно.","expected_terms":[]}
+{"id":"ru_control_07","audio":"wav/ru_control_07.wav","language":"ru","category":"control","reference":"Мы решим после того как все изучат предложение.","expected_terms":[]}

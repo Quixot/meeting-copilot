@@ -88,7 +88,7 @@ uv run alembic upgrade head
 
 The launcher verifies Docker, starts the existing project containers with `docker compose up -d`, checks Python `3.13.9`, derives the current WSL gateway only when `SUGGESTION_BASE_URL` is unset, verifies the LM Studio model, and runs the CUDA preflight for the default `STT_PROFILE=cuda`. It then delegates GPU startup to `backend/scripts/run-backend-gpu.sh`. Set `STT_PROFILE=cpu` to skip the CUDA preflight and run the normal backend command.
 
-The local-launcher defaults are `SUGGESTION_PROVIDER=openai_compatible`, `SUGGESTION_MODEL=openai/gpt-oss-20b`, `SUGGESTION_TIMEOUT_SECONDS=20`, `STT_PROFILE=cuda`, `VAD_PROVIDER=hybrid`, and `STT_WARMUP_ON_STARTUP=true`. In hybrid mode, WebRTC owns streaming boundaries and Silero validates completed candidates. `STT_HOTWORDS` remains unset. These are launcher-only defaults; the backend's portable/test defaults remain the fake suggestion provider, CPU STT, and WebRTC VAD.
+The local-launcher defaults are `SUGGESTION_PROVIDER=openai_compatible`, `SUGGESTION_MODEL=openai/gpt-oss-20b`, `SUGGESTION_TIMEOUT_SECONDS=20`, `STT_PROFILE=cuda`, `VAD_PROVIDER=hybrid`, and `STT_WARMUP_ON_STARTUP=true`. In hybrid mode, WebRTC owns streaming boundaries and Silero validates completed candidates. The measured M14A CORE terminology glossary is a **local-HQ live pilot default** for `cuda` and `cuda_ru` only when `STT_HOTWORDS` is unset. Exported `STT_HOTWORDS` takes precedence over `.env.local`, and an explicit empty value disables the default. These are launcher-only defaults; the backend's portable/test defaults remain the fake suggestion provider, CPU STT without hotwords, and WebRTC VAD. See [terminology live pilot](docs/stt_terminology_live_pilot.md).
 
 ## Run the desktop app
 
@@ -301,10 +301,10 @@ The initial 29-clip VAD benchmark did not justify a detector change because WebR
 
 Hybrid mode retains WebRTC's bounded streaming segmentation per source: 200 ms pre-roll, 160 ms confirmation, and 300 ms hangover. Once WebRTC completes a candidate, the CPU-only Silero validator runs over the full original PCM segment with threshold 0.5, minimum speech 160 ms, minimum silence 300 ms, and 100 ms padding. It returns only a yes/no result: accepted candidates are passed byte-for-byte to STT and rejected candidates never invoke Whisper. Validation adds only its wall-clock compute time after the established WebRTC boundary; it never trims or reconstructs phrase boundaries.
 
-`STT_HOTWORDS` is an optional explicit faster-whisper argument. The experiments improved some terms but not all, so it is empty by default and never derived automatically from Knowledge Base documents, Skills, transcripts, or repository content. For a controlled local experiment only:
+`STT_HOTWORDS` is an optional explicit faster-whisper argument. For `scripts/run-local.sh`, an exported value takes precedence over `.env.local`; either overrides the measured CORE glossary default on `cuda` and `cuda_ru`. An explicit `STT_HOTWORDS=""` disables hotwords. The portable CPU profile remains without default hotwords. No hotwords are derived from Knowledge Base documents, Skills, transcripts, or repository content. Do not use broad or generated lists. For a controlled override:
 
 ```bash
-export STT_HOTWORDS="FastAPI PostgreSQL SQLite Alembic SQLAlchemy asyncpg asyncio pgvector WebSocket"
+export STT_HOTWORDS="Alembic pgvector FastAPI"
 ```
 
 The setting changes neither beam size, temperature, VAD provider, nor an `initial_prompt`.
@@ -382,7 +382,7 @@ STT_PROFILE=cuda ./scripts/run-backend-gpu.sh -- \
 
 STT_PROFILE=cuda ./scripts/run-backend-gpu.sh -- \
   meeting-copilot-stt-debug replay "$DEBUG_DIR"/*_microphone_000003.wav \
-  --hotwords "FastAPI PostgreSQL SQLite Alembic SQLAlchemy asyncpg asyncio pgvector WebSocket"
+  --hotwords "Alembic pgvector FastAPI"
 ```
 
-Optionally repeat the second command for captures `000001` and `000002`. The replay prints the resolved STT configuration, hotwords, hypothesis, diagnostics, and latency. Hotwords are sent only to this explicit replay invocation; they are not an `initial_prompt` and are never enabled in live meetings. Retain the terminal output for the baseline and hotword replay, the Silero per-file report, and the captured-file names. Share WAV files only through an appropriate private channel and with participant consent.
+Optionally repeat the second command for captures `000001` and `000002`. The replay prints the resolved STT configuration, hotwords, hypothesis, diagnostics, and latency. Its `--hotwords` option is explicit and separate from the local-HQ live pilot; neither uses an `initial_prompt`. Retain the terminal output for the baseline and hotword replay, the Silero per-file report, and the captured-file names. Share WAV files only through an appropriate private channel and with participant consent.
