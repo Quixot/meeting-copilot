@@ -68,3 +68,7 @@ When Relevant Context is present for a statement such as “The backend is built
 - Retain held-out relevance calibration, including the RU Redis/Celery false negative at approximately -2.0987; broader E5 candidate-recall work; and the shutdown semaphore warning if it is reproducible.
 
 None of these backlog items is implemented in M14A.
+
+## Status after M14B
+
+[M14B and M14B.1](transcript_repair.md) completed a text-only guarded repair evaluation. The first GPT-OSS run was **UNSAFE** (3/6 repairs, 11/11 preservation, one unsupported addition, one wrong semantic change). After deterministic application-side validation, the second run was **MIXED** (4/6 repairs, 11/11 preservation, zero effective unsupported additions or wrong semantic changes, one unsafe proposal blocked). Repair remains outside live meetings. M14C conditional re-retrieval and M14D provenance UI remain future work.

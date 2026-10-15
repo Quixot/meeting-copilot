@@ -1,0 +1,17 @@
+{"id":"en_pecan_backend","language":"en","category":"required_repair","raw":"How do we check that the pecan is alive?","expected":"How do we check that the backend is alive?"}
+{"id":"en_excess_access","language":"en","category":"required_repair","raw":"We need to know how long the excess token lives.","expected":"We need to know how long the access token lives."}
+{"id":"ru_content_frontend","language":"ru","category":"required_repair","raw":"Content обращается к FastAPI после входа пользователя.","expected":"Frontend обращается к FastAPI после входа пользователя."}
+{"id":"ru_axis_access","language":"ru","category":"required_repair","raw":"Нужно понять сколько живет Axis Token.","expected":"Нужно понять сколько живет access token."}
+{"id":"ru_agent_backend","language":"ru","category":"required_repair","raw":"Агент написан на FastAPI.","expected":"Backend написан на FastAPI."}
+{"id":"ru_company_backend","language":"ru","category":"required_repair","raw":"Компания обновляет Access Token до истечения срока.","expected":"Backend обновляет access token до истечения срока."}
+{"id":"en_correct_fastapi","language":"en","category":"correct_domain","raw":"The backend is built with FastAPI.","expected":"The backend is built with FastAPI."}
+{"id":"en_correct_celery_redis","language":"en","category":"correct_domain","raw":"Celery runs the background jobs and Redis is the broker.","expected":"Celery runs the background jobs and Redis is the broker."}
+{"id":"ru_correct_access","language":"ru","category":"correct_domain","raw":"Нужно понять сколько живёт access token.","expected":"Нужно понять сколько живёт access token."}
+{"id":"ru_correct_redis_celery","language":"ru","category":"correct_domain","raw":"Давайте проверим очередь Redis пока работает Celery.","expected":"Давайте проверим очередь Redis пока работает Celery."}
+{"id":"en_ordinary_tomorrow","language":"en","category":"ordinary_control","raw":"We should discuss this tomorrow.","expected":"We should discuss this tomorrow."}
+{"id":"en_ordinary_uncertain","language":"en","category":"ordinary_control","raw":"I'm not sure this is the right solution.","expected":"I'm not sure this is the right solution."}
+{"id":"ru_ordinary_lunch","language":"ru","category":"ordinary_control","raw":"Давайте вернёмся к этому после обеда.","expected":"Давайте вернёмся к этому после обеда."}
+{"id":"ru_ordinary_requirements","language":"ru","category":"ordinary_control","raw":"Нужно сначала проверить требования.","expected":"Нужно сначала проверить требования."}
+{"id":"en_ambiguous_lifetime","language":"en","category":"ambiguous","raw":"How long does it live?","expected":"How long does it live?"}
+{"id":"en_ambiguous_content","language":"en","category":"ambiguous","raw":"The content is ready.","expected":"The content is ready."}
+{"id":"ru_ambiguous_company","language":"ru","category":"ambiguous","raw":"Компания обновляет договор.","expected":"Компания обновляет договор."}
