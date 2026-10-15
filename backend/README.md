@@ -33,3 +33,10 @@ docker compose exec -T postgres \
   -d meeting_copilot \
   -Fc \
   > "backups/meeting_copilot_before_e5_$(date +%Y%m%d_%H%M%S).dump"
+
+
+
+
+# kill backend
+
+fuser -k 8765/tcp

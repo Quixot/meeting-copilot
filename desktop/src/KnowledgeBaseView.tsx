@@ -1,22 +1,27 @@
-import { FormEvent, useEffect, useState } from "react";
+import { FormEvent, useEffect, useRef, useState } from "react";
 
 import {
   knowledgeApi,
   type KnowledgeDocument,
   type KnowledgeSearchResult,
 } from "./knowledgeApi";
+import { uploadKnowledgeFiles, type UploadBatchResult } from "./knowledgeUpload";
 
 const supportedExtensions = [".pdf", ".docx", ".txt", ".md"];
 
 export function KnowledgeBaseView() {
   const [documents, setDocuments] = useState<KnowledgeDocument[]>([]);
-  const [selectedFile, setSelectedFile] = useState<File>();
+  const [selectedFiles, setSelectedFiles] = useState<File[]>([]);
   const [query, setQuery] = useState("");
   const [results, setResults] = useState<KnowledgeSearchResult[]>([]);
   const [loading, setLoading] = useState(true);
   const [uploading, setUploading] = useState(false);
+  const [uploadProgress, setUploadProgress] = useState<{ current: number; total: number }>();
+  const [uploadSummary, setUploadSummary] = useState<UploadBatchResult>();
   const [searching, setSearching] = useState(false);
   const [error, setError] = useState<string>();
+  const fileInput = useRef<HTMLInputElement>(null);
+  const uploadInProgress = useRef(false);
 
   const refreshDocuments = async () => {
     setLoading(true);
@@ -32,17 +37,28 @@ export function KnowledgeBaseView() {
   useEffect(() => void refreshDocuments(), []);
 
   const upload = async () => {
-    if (!selectedFile) return;
+    if (selectedFiles.length === 0 || uploadInProgress.current) return;
+    uploadInProgress.current = true;
     setError(undefined);
+    setUploadSummary(undefined);
     setUploading(true);
     try {
-      await knowledgeApi.uploadDocument(selectedFile);
-      setSelectedFile(undefined);
-      await refreshDocuments();
+      const result = await uploadKnowledgeFiles(selectedFiles, {
+        upload: knowledgeApi.uploadDocument,
+        onProgress: (current, total) => setUploadProgress({ current, total }),
+        refresh: refreshDocuments,
+        resetInput: () => {
+          if (fileInput.current) fileInput.current.value = "";
+          setSelectedFiles([]);
+        },
+      });
+      setUploadSummary(result);
     } catch (cause) {
-      setError(message(cause, "Document upload failed."));
+      setError(message(cause, "Could not finish the upload batch."));
     } finally {
+      setUploadProgress(undefined);
       setUploading(false);
+      uploadInProgress.current = false;
     }
   };
 
@@ -78,9 +94,13 @@ export function KnowledgeBaseView() {
     <section><h2>Documents</h2>
       {loading ? <p className="capture-status">Loading documents…</p> : documents.length === 0 ? <p className="capture-status">No documents yet.</p> : <ul className="knowledge-list">{documents.map((document) => <li key={document.id}><span><strong>{document.filename}</strong><br />{document.status} · {formatSize(document.size_bytes)}{document.error_message ? ` · ${document.error_message}` : ""}</span><button onClick={() => void remove(document)} type="button">Remove</button></li>)}</ul>}
     </section>
-    <section><h2>Add Document</h2><input accept={supportedExtensions.join(",")} onChange={(event) => setSelectedFile(event.target.files?.[0])} type="file" />
-      {selectedFile && <p className="capture-status">Selected: {selectedFile.name}</p>}
-      <button disabled={!selectedFile || uploading} onClick={() => void upload()} type="button">{uploading ? "Uploading…" : "Upload"}</button>
+    <section><h2>Add Document</h2><input accept={supportedExtensions.join(",")} disabled={uploading} multiple onChange={(event) => { setSelectedFiles(Array.from(event.target.files ?? [])); setUploadSummary(undefined); }} ref={fileInput} type="file" />
+      {selectedFiles.length > 0 && <p className="capture-status">{selectedFiles.length === 1 ? `Selected: ${selectedFiles[0].name}` : `${selectedFiles.length} files selected`}</p>}
+      <button disabled={selectedFiles.length === 0 || uploading} onClick={() => void upload()} type="button">{uploading ? "Uploading…" : "Upload"}</button>
+      {uploadProgress && <p className="capture-status" role="status">Uploading {uploadProgress.current} of {uploadProgress.total}…</p>}
+      {uploadSummary && <div className="capture-status" role="status"><p>{uploadSummary.uploaded} uploaded, {uploadSummary.failures.length} failed/skipped.</p>
+        {uploadSummary.failures.length > 0 && <ul>{uploadSummary.failures.map((failure, index) => <li key={`${failure.filename}-${index}`}>{failure.filename}: {failure.message}</li>)}</ul>}
+      </div>}
     </section>
     <section><h2>Search knowledge</h2><form onSubmit={(event) => void search(event)}><input aria-label="Search knowledge" onChange={(event) => setQuery(event.target.value)} value={query} /><button disabled={!query.trim() || searching} type="submit">{searching ? "Searching…" : "Search"}</button></form>
       {!searching && results.length === 0 && <p className="capture-status">No search results yet.</p>}

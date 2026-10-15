@@ -2,11 +2,11 @@
 
 The offline Russian STT experiment is documented in [Russian STT baseline](docs/russian_stt_baseline.md), including corpus preparation, validation and the manual CUDA run.
 
-Meeting Copilot is a desktop application foundation for a future meeting-assistance product. This milestone establishes a Windows Electron frontend communicating with a Python FastAPI backend running in WSL2.
+Meeting Copilot is a Windows desktop meeting-assistance prototype with an Electron/React frontend and a Python FastAPI backend running in WSL2. The current local stack captures microphone and system audio, performs local STT, retrieves grounded Knowledge Base context, applies a multilingual relevance gate, and generates live suggestions through a provider-neutral LLM layer.
 
 ## Development status
 
-This is the first development milestone, not a finished product. It contains only a backend health endpoint, a minimal WebSocket exchange, and a desktop connection-status screen.
+The project has progressed well beyond the initial connectivity milestone. The current prototype includes independent microphone/system capture, WebRTC + Silero hybrid VAD, CUDA STT profiles for English and Russian, Transcript Quality Gate filtering, PostgreSQL/pgvector Knowledge Base retrieval with multilingual E5 embeddings, BGE relevance filtering, Skills, and live grounded Suggestions. It is still a development/portfolio prototype rather than a finished product; Milestone 14A measured domain-terminology robustness, and 14A.2 is a local-HQ live pilot before any semantic transcript-repair layer is introduced.
 
 ## Prerequisites
 
@@ -88,7 +88,7 @@ uv run alembic upgrade head
 
 The launcher verifies Docker, starts the existing project containers with `docker compose up -d`, checks Python `3.13.9`, derives the current WSL gateway only when `SUGGESTION_BASE_URL` is unset, verifies the LM Studio model, and runs the CUDA preflight for the default `STT_PROFILE=cuda`. It then delegates GPU startup to `backend/scripts/run-backend-gpu.sh`. Set `STT_PROFILE=cpu` to skip the CUDA preflight and run the normal backend command.
 
-The local-launcher defaults are `SUGGESTION_PROVIDER=openai_compatible`, `SUGGESTION_MODEL=openai/gpt-oss-20b`, `SUGGESTION_TIMEOUT_SECONDS=20`, `STT_PROFILE=cuda`, `VAD_PROVIDER=hybrid`, and `STT_WARMUP_ON_STARTUP=true`. In hybrid mode, WebRTC owns streaming boundaries and Silero validates completed candidates. The measured M14A CORE terminology glossary is a **local-HQ live pilot default** for `cuda` and `cuda_ru` only when `STT_HOTWORDS` is unset. Exported `STT_HOTWORDS` takes precedence over `.env.local`, and an explicit empty value disables the default. These are launcher-only defaults; the backend's portable/test defaults remain the fake suggestion provider, CPU STT without hotwords, and WebRTC VAD. See [terminology live pilot](docs/stt_terminology_live_pilot.md).
+The local-launcher defaults are `SUGGESTION_PROVIDER=openai_compatible`, `SUGGESTION_MODEL=openai/gpt-oss-20b`, `SUGGESTION_TIMEOUT_SECONDS=20`, `STT_PROFILE=cuda`, `VAD_PROVIDER=hybrid`, `STT_WARMUP_ON_STARTUP=true`, and the local BGE relevance gate (`RELEVANCE_ENABLED=true`, `BAAI/bge-reranker-v2-m3`, provisional threshold `-1.8`, candidate Top-5, max 3 context chunks). In hybrid mode, WebRTC owns streaming boundaries and Silero validates completed candidates. The measured M14A CORE terminology glossary is now a **local-HQ live pilot default** for `cuda` and `cuda_ru` launches when `STT_HOTWORDS` is unset. These are launcher-only defaults; the backend's portable/test defaults remain the fake suggestion provider, CPU STT without hotwords, WebRTC VAD, and relevance disabled. See [terminology live pilot](docs/stt_terminology_live_pilot.md).
 
 ## Run the desktop app
 
@@ -269,6 +269,98 @@ uv run meeting-copilot-stt-benchmark no-speech-analysis \
   data/stt_benchmark/results/base-en-cpu-int8.json
 ```
 
+
+### Milestone 12 — Multilingual STT and retrieval
+
+Milestone 12 extended the English-only speech/retrieval path into a measured EN/RU pipeline instead of enabling multilingual behavior by configuration alone.
+
+Russian STT was benchmarked with `large-v3-turbo` on CUDA using `int8_float16`. A broad English-heavy hotword list improved some technical terms but degraded Russian quality and even caused an unwanted full-sentence translation into English. A narrow project-specific list (`Alembic pgvector FastAPI`) improved Russian technical-term recall without that regression. M12 therefore kept `STT_HOTWORDS` empty. The later M14A measured CORE glossary is now a narrow local-HQ live pilot; broad or generated lists remain prohibited.
+
+The opt-in Russian profile is:
+
+```bash
+STT_PROFILE=cuda_ru ./scripts/run-local.sh
+```
+
+It uses `large-v3-turbo` on CUDA. The English high-quality profile remains `distil-large-v3.5` on CUDA. Suggestion language now follows the resolved STT language (`en` / `ru`) through the meeting session and provider request instead of assuming English.
+
+The same milestone also exposed a retrieval-language problem. Controlled EN/RU evaluation showed that the original `BAAI/bge-small-en-v1.5` embedding space worked well for English but poorly for Russian-to-English retrieval. A model-specific A/B benchmark selected `intfloat/multilingual-e5-small` (384 dimensions, normalized embeddings, `query: ` / `passage: ` prefixes).
+
+Changing the embedding model was treated as a vector-space migration, not a configuration-only swap:
+
+- stored chunk metadata records the vector-space identity;
+- incompatible or untagged vectors fail clearly;
+- search returns an actionable mismatch instead of silently mixing spaces;
+- re-embedding is explicit and atomic;
+- rollback to BGE embeddings requires a matching re-embed;
+- document IDs, hashes, source text, and original files are preserved.
+
+The production E5 migration passed live Russian retrieval, including a grounded migrations query. It also confirmed that raw cosine similarity is not a reliable global relevance threshold: no-answer queries could still have high nearest-neighbor scores.
+
+### Milestone 13 — Retrieval relevance and abstention
+
+Milestone 13 separated two questions that vector search alone cannot answer:
+
+```text
+retrieval: which KB chunks are nearest?
+relevance: does any retrieved chunk actually help answer this utterance?
+```
+
+An initial multilingual cross-encoder (`cross-encoder/mmarco-mMiniLMv2-L12-H384-v1`) looked excellent on a clean synthetic benchmark, but live-style calibration exposed a strong distribution shift in Russian. Several valid conversational RU positives scored below zero while a difficult no-answer candidate scored higher than some true positives. Production wiring was reproduced in isolation, ruling out a query-construction mismatch and showing that the model itself was not robust enough for the live RU operating point.
+
+The production relevance architecture introduced in 13B was retained:
+
+```text
+E5 retrieve Top-5
+→ relevance model scores all candidates once in a batch
+→ filter by model-specific threshold
+→ preserve original E5 order
+→ return at most 3 context chunks
+```
+
+Relevance failures are fail-closed: when the gate is enabled, an inference failure yields empty Relevant Context rather than leaking unfiltered E5 candidates. Raw standalone KB Search remains unchanged.
+
+A frozen-candidate multilingual bake-off then compared several rerankers. `BAAI/bge-reranker-v2-m3` was selected for quality: it passed the EN and RU relevance-model policy on all retrievable positives in the controlled set, while the lighter alternatives either failed Russian quality or could not be validated in the current offline runtime. CPU latency is higher, but quality is intentionally the primary criterion for the current local profile.
+
+The local high-quality configuration is:
+
+```bash
+RELEVANCE_ENABLED=true
+RELEVANCE_MODEL_ID=BAAI/bge-reranker-v2-m3
+RELEVANCE_MODEL_PATH=$HOME/.meeting-copilot/models/bge-reranker-v2-m3
+RELEVANCE_MODEL_LOCAL_ONLY=true
+RELEVANCE_DEVICE=cpu
+RELEVANCE_THRESHOLD=-1.8
+RELEVANCE_CANDIDATE_K=5
+RELEVANCE_MAX_CONTEXT=3
+```
+
+`-1.8` is a provisional live-validation threshold, not a universally calibrated probability boundary. BGE exposes raw model-specific logits; E5 cosine `similarity` and BGE `relevance_score` remain separate fields.
+
+Live validation confirmed grounded EN/RU paths for migrations, file storage, access-token lifetime, and background jobs, while no-answer queries correctly produced empty Relevant Context. Candidate-level structured logs now record the original E5 rank, stable document ID, E5 similarity, raw BGE score, threshold, and accept/reject decision without logging document bodies.
+
+One controlled RU background-jobs query remained outside E5 Top-5 in the frozen benchmark, so candidate-retrieval recall and relevance-model recall are reported separately. A live run later retrieved the correct background-jobs document, but the controlled benchmark history is intentionally preserved.
+
+Milestones 13B–13E were finalized in commit:
+
+```text
+b853be9d6e8100f40d76de6a93fa74efc3ea70c9
+feat: add BGE relevance gate with multilingual validation
+```
+
+### Milestone 14 — terminology and semantic recovery (pilot / backlog)
+
+Recent live runs showed that downstream retrieval can fail when STT destroys a technical entity, for example `access token → Axis Token` or `backend →` a phonetically unrelated phrase. The completed **14A — Domain Terminology STT Benchmark** compared baseline STT against a deliberately narrow project glossary, measuring terminology recall and control-speech regressions. Its strong-win result now supports the **14A.2 local-HQ live pilot**; [the live checklist](docs/stt_terminology_live_pilot.md) keeps that separate from a final default decision.
+
+Planned follow-ups are intentionally separate:
+
+- **14B — TranscriptRepairProvider:** optional LLM-based semantic repair with a strict contract;
+- **14C — conditional semantic re-retrieval:** rerun E5/BGE only when repair materially changes the utterance;
+- **14D — raw vs repaired transcript UX:** keep the original STT transcript immutable and expose repaired interpretation with provenance.
+
+The guiding rule is that raw STT output is evidence, not necessarily the canonical semantic representation used by downstream reasoning.
+
+
 ### Live transcription profiles
 
 The portable default is `STT_PROFILE=cpu` with `VAD_PROVIDER=webrtc`: `base.en` on CPU with INT8 and the existing mode-3 WebRTC segmentation. The benchmark-selected high-quality local profile is enabled only with `STT_PROFILE=cuda` and `VAD_PROVIDER=hybrid`, selecting `distil-large-v3.5` on CUDA with `int8_float16`. Hybrid keeps WebRTC's proven low-latency boundaries and passes each completed candidate unchanged to the explicitly configured CPU-only Silero validator. No hardware or provider fallback is automatic. Both retain English, beam size one, `condition_on_previous_text=false`, and faster-whisper `vad_filter=false`.
@@ -313,8 +405,9 @@ The setting changes neither beam size, temperature, VAD provider, nor an `initia
 
 For the opt-in `cuda_ru` profile and controlled no-hotwords/narrow-hotwords
 manual runs, see [Russian live experiment](docs/russian_live_experiment.md).
-English remains the default local profile; retrieval intentionally remains
-English-oriented during this experiment.
+English remains the default high-quality local profile, while `cuda_ru` is the
+explicit Russian profile. Knowledge Base retrieval is multilingual through
+`intfloat/multilingual-e5-small`, followed by the BGE relevance gate.
 
 When investigating a live-transcription discrepancy, opt in to saving the exact finalized VAD segment passed to faster-whisper. This diagnostic mode is disabled unless `STT_DEBUG_CAPTURE_DIR` is non-empty. Captured WAV files can contain private meeting speech: inspect only what is needed and delete the directory after debugging. The default local directory is ignored by Git.
 
