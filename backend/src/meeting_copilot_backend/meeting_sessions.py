@@ -11,6 +11,7 @@ from uuid import UUID
 from pydantic import TypeAdapter
 
 from meeting_copilot_backend.context_retrieval import MeetingContextRetriever
+from meeting_copilot_backend.relevance import RelevanceService
 from meeting_copilot_backend.retrieval import RetrievalService
 from meeting_copilot_backend.skills import MAX_ACTIVE_SKILLS, ActiveSkill
 from meeting_copilot_backend.suggestion_provider import create_suggestion_generator
@@ -31,8 +32,14 @@ class MeetingSessionState:
 
 
 class MeetingSessionRegistry:
-    def __init__(self, retrieval: RetrievalService, language: str | None = "en") -> None:
+    def __init__(
+        self,
+        retrieval: RetrievalService,
+        language: str | None = "en",
+        relevance: RelevanceService | None = None,
+    ) -> None:
         self._retrieval = retrieval
+        self._relevance = relevance
         self._language = TypeAdapter(SuggestionLanguage).validate_python(language)
         self._sessions: dict[str, MeetingSessionState] = {}
         self._activation_lock = asyncio.Lock()
@@ -81,7 +88,11 @@ class MeetingSessionRegistry:
         active_skills: tuple[ActiveSkill, ...],
     ) -> MeetingSessionState:
         state = MeetingSessionState(
-            MeetingContextRetriever(self._retrieval, lambda event: self._emit(session_id, event)),
+            MeetingContextRetriever(
+                self._retrieval,
+                lambda event: self._emit(session_id, event),
+                relevance=self._relevance,
+            ),
             SuggestionCoordinator(
                 create_suggestion_generator(),
                 lambda event: self._emit(session_id, event),

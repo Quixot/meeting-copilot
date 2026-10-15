@@ -1,6 +1,7 @@
 """Language policy tests with no model, hardware, or database access."""
 
 import json
+import logging
 
 import pytest
 from pydantic import ValidationError
@@ -54,8 +55,14 @@ def test_unsupported_language_is_rejected_without_detection_or_fallback(language
     ("profile", "language"), [("cpu", "en"), ("cuda", "en"), ("cuda_ru", "ru")]
 )
 async def test_resolved_profile_language_reaches_session_generator(
-    profile: str, language: str, caplog: pytest.LogCaptureFixture
+    profile: str,
+    language: str,
+    caplog: pytest.LogCaptureFixture,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    target = logging.getLogger("meeting_copilot_backend.suggestions")
+    # Capture directly: importing main in another test configures a non-propagating parent.
+    monkeypatch.setattr(target, "handlers", [*target.handlers, caplog.handler])
     requests: list[SuggestionRequest] = []
     events: list[dict[str, object]] = []
 

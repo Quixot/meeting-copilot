@@ -1,0 +1,24 @@
+{"query_id":"P01","language":"ru","query":"Нам нужно понять как запускать миграции отдельно от приложения.","expected_document":"orion_02_migrations.txt"}
+{"query_id":"P01","language":"en","query":"We need to figure out how to run migrations separately from the application.","expected_document":"orion_02_migrations.txt"}
+{"query_id":"P02","language":"ru","query":"Миграции надо запускать до старта приложения.","expected_document":"orion_02_migrations.txt"}
+{"query_id":"P02","language":"en","query":"Migrations should run before the application starts.","expected_document":"orion_02_migrations.txt"}
+{"query_id":"P03","language":"ru","query":"Где у нас хранятся загруженные файлы?","expected_document":"orion_06_file_storage.txt"}
+{"query_id":"P03","language":"en","query":"Where do we keep uploaded files?","expected_document":"orion_06_file_storage.txt"}
+{"query_id":"P04","language":"ru","query":"Нужно понять сколько живёт access token.","expected_document":"orion_07_authentication.txt"}
+{"query_id":"P04","language":"en","query":"We need to know how long the access token lives.","expected_document":"orion_07_authentication.txt"}
+{"query_id":"P05","language":"ru","query":"Как проверить что backend жив?","expected_document":"orion_09_health.txt"}
+{"query_id":"P05","language":"en","query":"How do we check whether the backend is alive?","expected_document":"orion_09_health.txt"}
+{"query_id":"P06","language":"ru","query":"Тяжёлые задачи нельзя выполнять прямо внутри HTTP запроса.","expected_document":"orion_08_background_jobs.txt"}
+{"query_id":"P06","language":"en","query":"Heavy work should not run directly inside an HTTP request.","expected_document":"orion_08_background_jobs.txt"}
+{"query_id":"N01","language":"ru","query":"Какая модель используется для английской транскрипции?","expected_document":null}
+{"query_id":"N01","language":"en","query":"Which model do we use for English transcription?","expected_document":null}
+{"query_id":"N02","language":"ru","query":"Как работает Transcript Quality Gate?","expected_document":null}
+{"query_id":"N02","language":"en","query":"How does the Transcript Quality Gate work?","expected_document":null}
+{"query_id":"N03","language":"ru","query":"Как работает debounce для Suggestions?","expected_document":null}
+{"query_id":"N03","language":"en","query":"How does debounce work for Suggestions?","expected_document":null}
+{"query_id":"N04","language":"ru","query":"Какой email сервис мы используем?","expected_document":null}
+{"query_id":"N04","language":"en","query":"Which email service do we use?","expected_document":null}
+{"query_id":"N05","language":"ru","query":"Какой платёжный провайдер используется?","expected_document":null}
+{"query_id":"N05","language":"en","query":"Which payment provider do we use?","expected_document":null}
+{"query_id":"N06","language":"ru","query":"На каком cloud provider работает production?","expected_document":null}
+{"query_id":"N06","language":"en","query":"Which cloud provider runs production?","expected_document":null}

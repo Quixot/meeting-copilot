@@ -8,6 +8,7 @@ from collections import deque
 from dataclasses import dataclass
 from typing import Awaitable, Callable
 
+from meeting_copilot_backend.relevance import RelevanceService
 from meeting_copilot_backend.retrieval import RetrievalService
 from meeting_copilot_backend.transcript_quality import is_standalone_acknowledgement
 from meeting_copilot_backend.transcription import TranscriptResult
@@ -30,6 +31,7 @@ class MeetingContextRetriever:
         emit: Callable[[dict[str, object]], Awaitable[None]],
         config: ContextRetrievalConfig = ContextRetrievalConfig(),
         search: Callable[[str, int], Awaitable[list[object]]] | None = None,
+        relevance: RelevanceService | None = None,
     ) -> None:
         self._retrieval = retrieval
         self._emit = emit
@@ -38,6 +40,7 @@ class MeetingContextRetriever:
         self._generation = 0
         self._task: asyncio.Task[None] | None = None
         self._search = search or self._database_search
+        self._relevance = relevance
 
     def add(self, transcript: TranscriptResult) -> None:
         self._entries.append(transcript)
@@ -71,7 +74,14 @@ class MeetingContextRetriever:
             logger.debug(
                 "Context retrieval start generation=%s excerpt=%r", generation, query[:120]
             )
-            results = await self._search(query, self._config.result_limit)
+            candidate_limit = (
+                self._relevance.config.candidate_k
+                if self._relevance is not None and self._relevance.config.enabled
+                else self._config.result_limit
+            )
+            results = await self._search(query, candidate_limit)
+            if self._relevance is not None:
+                results = await self._relevance.filter(query, results)
             logger.debug(
                 "Context retrieval results generation=%s count=%s", generation, len(results)
             )

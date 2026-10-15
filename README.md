@@ -127,6 +127,12 @@ uv run ruff check .
 
 ## Local embedding model setup
 
+The high-quality local launcher also enables a CPU-only, local-cache BGE relevance gate
+for live Relevant Context with a provisional `-1.8` raw-logit threshold. Portable
+backend defaults leave it disabled. See the [configuration and flag rollback](docs/relevance_gate.md)
+and [manual EN/RU validation checklist](docs/bge_live_validation.md).
+Raw standalone KB search is unchanged.
+
 Knowledge Base embeddings now use `intfloat/multilingual-e5-small` (384 dimensions,
 normalized, `query: ` / `passage: ` prefixes). **Existing BGE chunks must be
 explicitly re-embedded before searching or ingesting with E5.** Follow the

@@ -29,6 +29,7 @@ from meeting_copilot_backend.knowledge_models import Document, Skill
 from meeting_copilot_backend.knowledge_schemas import DocumentResponse, SearchRequest, SearchResult
 from meeting_copilot_backend.knowledge_service import DocumentIngestionService
 from meeting_copilot_backend.meeting_sessions import MeetingSessionRegistry
+from meeting_copilot_backend.relevance import RelevanceConfig, RelevanceService
 from meeting_copilot_backend.retrieval import RetrievalService
 from meeting_copilot_backend.skill_schemas import SkillDetailResponse, SkillResponse
 from meeting_copilot_backend.skills import DuplicateSkillError, SkillService, resolve_skills
@@ -205,7 +206,10 @@ embedding_service = EmbeddingService(SentenceTransformerEmbedder(knowledge_confi
 knowledge_service = DocumentIngestionService(embedding_service)
 skill_service = SkillService()
 retrieval_service = RetrievalService(embedding_service)
-meeting_sessions = MeetingSessionRegistry(retrieval_service, language=transcription_config.language)
+relevance_service = RelevanceService(RelevanceConfig.from_environment())
+meeting_sessions = MeetingSessionRegistry(
+    retrieval_service, language=transcription_config.language, relevance=relevance_service
+)
 app = FastAPI(title="Meeting Copilot Backend", lifespan=lifespan)
 app.add_middleware(
     CORSMiddleware,

@@ -17,7 +17,9 @@ Windows command: scripts\run-desktop.cmd.
 Precedence: exported environment > trusted .env.local > launcher defaults.
 Useful overrides: DATABASE_URL, SUGGESTION_BASE_URL, SUGGESTION_MODEL,
 SUGGESTION_TIMEOUT_SECONDS, STT_PROFILE, VAD_PROVIDER, STT_HOTWORDS,
-STT_WARMUP_ON_STARTUP, and UV_PROJECT_ENVIRONMENT.
+STT_WARMUP_ON_STARTUP, UV_PROJECT_ENVIRONMENT, RELEVANCE_ENABLED,
+RELEVANCE_MODEL_ID, RELEVANCE_MODEL_PATH, RELEVANCE_THRESHOLD,
+RELEVANCE_CANDIDATE_K, and RELEVANCE_MAX_CONTEXT.
 EOF
   exit 0
 fi
@@ -29,6 +31,8 @@ config_keys=(
   STT_BEAM_SIZE STT_HOTWORDS VAD_PROVIDER
   EMBEDDING_MODEL_ID EMBEDDING_MODEL_PATH EMBEDDING_MODEL_LOCAL_ONLY
   EMBEDDING_WARMUP_ON_STARTUP
+  RELEVANCE_ENABLED RELEVANCE_MODEL_ID RELEVANCE_MODEL_PATH RELEVANCE_MODEL_LOCAL_ONLY
+  RELEVANCE_DEVICE RELEVANCE_THRESHOLD RELEVANCE_CANDIDATE_K RELEVANCE_MAX_CONTEXT
 )
 declare -A exported_values=()
 for key in "${config_keys[@]}"; do
@@ -86,6 +90,14 @@ if [[ ! -v EMBEDDING_MODEL_PATH && "${EMBEDDING_MODEL_ID}" == "intfloat/multilin
   export EMBEDDING_MODEL_PATH="${HOME}/.meeting-copilot/models/multilingual-e5-small"
 fi
 export EMBEDDING_MODEL_LOCAL_ONLY="${EMBEDDING_MODEL_LOCAL_ONLY:-true}"
+export RELEVANCE_ENABLED="${RELEVANCE_ENABLED:-true}"
+export RELEVANCE_MODEL_ID="${RELEVANCE_MODEL_ID:-BAAI/bge-reranker-v2-m3}"
+export RELEVANCE_MODEL_PATH="${RELEVANCE_MODEL_PATH-${HOME}/.meeting-copilot/models/bge-reranker-v2-m3}"
+export RELEVANCE_MODEL_LOCAL_ONLY="${RELEVANCE_MODEL_LOCAL_ONLY:-true}"
+export RELEVANCE_DEVICE="${RELEVANCE_DEVICE:-cpu}"
+export RELEVANCE_THRESHOLD="${RELEVANCE_THRESHOLD:--1.8}"
+export RELEVANCE_CANDIDATE_K="${RELEVANCE_CANDIDATE_K:-5}"
+export RELEVANCE_MAX_CONTEXT="${RELEVANCE_MAX_CONTEXT:-3}"
 
 if [[ -z "${SUGGESTION_BASE_URL:-}" ]]; then
   lm_studio_host="$(ip route | awk '/default/ {print $3; exit}')"
@@ -152,6 +164,8 @@ echo "  Backend venv: ${UV_PROJECT_ENVIRONMENT}"
 echo "  Database: configured"
 echo "  Embedding model: ${EMBEDDING_MODEL_ID}"
 echo "  Embedding source: ${EMBEDDING_MODEL_PATH:-model-id/cache}"
+echo "  Relevance: ${RELEVANCE_ENABLED} model=${RELEVANCE_MODEL_ID} device=${RELEVANCE_DEVICE}"
+echo "  Relevance threshold: ${RELEVANCE_THRESHOLD} candidates=${RELEVANCE_CANDIDATE_K} max_context=${RELEVANCE_MAX_CONTEXT}"
 echo "  Suggestion provider: ${SUGGESTION_PROVIDER}"
 echo "  LM Studio: ${SUGGESTION_BASE_URL}"
 echo "  Suggestion model: ${SUGGESTION_MODEL}"

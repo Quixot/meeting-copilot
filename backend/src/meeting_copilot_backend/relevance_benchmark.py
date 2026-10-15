@@ -236,7 +236,11 @@ class CPUScorer:
     def score(self, pairs: list[tuple[str, str]]) -> list[float]:
         values = np.asarray(
             self.model.predict(
-                pairs, batch_size=len(pairs), apply_softmax=False, show_progress_bar=False
+                pairs,
+                batch_size=len(pairs),
+                apply_softmax=False,
+                prompt="",
+                show_progress_bar=False,
             )
         ).reshape(-1)
         if len(values) != len(pairs) or not np.isfinite(values).all():

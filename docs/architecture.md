@@ -22,6 +22,12 @@ When a development agent is operating from WSL2, it must launch or test the desk
 
 ## Responsibilities
 
+Live Relevant Context optionally gates E5 Top-5 candidates through a CPU multilingual
+cross-encoder, preserves E5 order among raw-logit threshold survivors, and exposes
+at most three chunks. It fails closed to empty context on relevance-model failure;
+standalone KB search remains raw. See [relevance gate](relevance_gate.md) for configuration,
+concurrency/cancellation safety, evidence limitations and manual verification.
+
 Production Knowledge Base vectors use multilingual E5-small with explicit query
 and passage prefixes and a shared typed embedding profile. Each chunk's existing
 metadata records its vector-space identity. Legacy/mismatched vectors are rejected;

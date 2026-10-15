@@ -59,3 +59,10 @@ backend/data/retrieval_benchmark/*
 !backend/data/relevance_benchmark/
 backend/data/relevance_benchmark/*
 !backend/data/relevance_benchmark/manifest.jsonl
+
+!backend/data/relevance_calibration/
+backend/data/relevance_calibration/*
+!backend/data/relevance_calibration/manifest.jsonl
+
+!backend/data/relevance_model_bakeoff/
+backend/data/relevance_model_bakeoff/*
