@@ -4,7 +4,7 @@ import {
   AudioTransport,
   type AudioSource,
   type AudioStartOptions,
-  type ContextResult,
+  type ContextUpdate,
   type Suggestion,
   type TranscriptEntry,
 } from "./audioTransport";
@@ -14,6 +14,7 @@ import { freezeMeetingSkills, pruneSelectedSkillIds, type MeetingSkillSnapshot }
 import { SkillsView } from "./SkillsView";
 import type { SkillSummary } from "./skillsApi";
 import { PcmAudioCapture } from "./systemAudioCapture";
+import { RelevantContext } from "./RelevantContext";
 
 
 type ConnectionState = "connected" | "disconnected";
@@ -38,7 +39,7 @@ export function App() {
   const [microphoneSpeaking, setMicrophoneSpeaking] = useState(false);
   const [transcriptEntries, setTranscriptEntries] = useState<TranscriptEntry[]>([]);
   const [transcriptionError, setTranscriptionError] = useState<string | undefined>();
-  const [contextResults, setContextResults] = useState<ContextResult[]>([]);
+  const [contextUpdate, setContextUpdate] = useState<ContextUpdate>({ results: [] });
   const [contextError, setContextError] = useState<string | undefined>();
   const [suggestions, setSuggestions] = useState<Suggestion[]>([]);
   const [suggestionError, setSuggestionError] = useState<string | undefined>();
@@ -74,6 +75,8 @@ export function App() {
   const beginSource = (source: AudioSource): AudioStartOptions => {
     pendingSourcesRef.current.add(source);
     if (meetingSkillSnapshotRef.current === null) {
+      setContextUpdate({ results: [] });
+      setContextError(undefined);
       const snapshot = freezeMeetingSkills(selectedSkillIds, skills);
       meetingSessionIdRef.current = crypto.randomUUID();
       meetingSkillSnapshotRef.current = snapshot;
@@ -132,6 +135,16 @@ export function App() {
     setIsSuggestionGenerating(false);
   };
 
+  const handleContext = (update: ContextUpdate) => {
+    setContextUpdate(update);
+    setContextError(undefined);
+  };
+
+  const handleContextError = (message: string) => {
+    setContextUpdate({ results: [] });
+    setContextError(message);
+  };
+
   if (systemTransportRef.current === null) {
     systemTransportRef.current = new AudioTransport("system", {
       onLevel: setBackendSystemLevel,
@@ -145,8 +158,8 @@ export function App() {
       onSpeechState: setSystemSpeaking,
       onTranscript: (entry) => setTranscriptEntries((entries) => [...entries, entry]),
       onTranscriptionError: setTranscriptionError,
-      onContext: setContextResults,
-      onContextError: setContextError,
+      onContext: handleContext,
+      onContextError: handleContextError,
       onSuggestionStarted: handleSuggestionStarted,
       onSuggestions: handleSuggestions,
       onSuggestionError: handleSuggestionError,
@@ -165,8 +178,8 @@ export function App() {
       onSpeechState: setMicrophoneSpeaking,
       onTranscript: (entry) => setTranscriptEntries((entries) => [...entries, entry]),
       onTranscriptionError: setTranscriptionError,
-      onContext: setContextResults,
-      onContextError: setContextError,
+      onContext: handleContext,
+      onContextError: handleContextError,
       onSuggestionStarted: handleSuggestionStarted,
       onSuggestions: handleSuggestions,
       onSuggestionError: handleSuggestionError,
@@ -385,10 +398,7 @@ export function App() {
             </div>
           )}
         </section>
-        <section className="backend-audio" aria-labelledby="relevant-context-title">
-          <h2 id="relevant-context-title">Relevant Context</h2>
-          {contextError ? <p className="capture-error">{contextError}</p> : contextResults.length === 0 ? <p className="capture-status">No relevant context yet</p> : <ol className="context-list">{contextResults.map((result) => <li key={result.chunk_id}><strong>{result.filename}</strong>{result.section && <span> · {result.section}</span>}{result.page_number && <span> · Page {result.page_number}</span>}<p>{result.text}</p><small>{result.similarity.toFixed(2)}</small></li>)}</ol>}
-        </section>
+        <RelevantContext error={contextError} update={contextUpdate} />
         <section className="system-audio" aria-labelledby="system-audio-title">
           <h2 id="system-audio-title">System Audio</h2>
           <CaptureStatus state={systemState} />

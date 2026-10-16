@@ -9,6 +9,7 @@
     "typecheck": "tsc --noEmit",
     "verify:resampler": "node scripts/verify-resampler.mjs",
     "verify:knowledge-upload": "node scripts/verify-knowledge-upload.mjs",
+    "verify:context-provenance": "node scripts/verify-context-provenance.mjs",
     "build": "npm run typecheck && vite build",
     "preview": "vite preview"
   },

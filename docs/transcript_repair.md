@@ -1,4 +1,4 @@
-# M14B–M14C: guarded semantic transcript repair and conditional re-retrieval
+# M14B–M14D: guarded semantic transcript repair, re-retrieval, and provenance
 
 M14A's measured CORE hotword glossary improved terminology recognition but left live errors: English `backend` became `pecan`, Russian `frontend` became `Content`, and earlier utterances produced `Axis Token`, `excess token`, `Агент`, or `Компания` in place of intended domain terms. M14B measured whether a narrow language model can repair these errors without introducing meaning. M14C adds an explicit opt-in, conditional retrieval fallback; repair remains disabled by default.
 
@@ -95,4 +95,10 @@ The RU `Content` case is valid M14C behavior: a safe repair does not guarantee a
 
 In the M14C pilot, before M15C changed the production query window, `How long does it live?` after a backend-health discussion reused prior health context and found ORION-09 on the **first** pass. The fresh-session result above isolates the ambiguous utterance. M15C now limits a referential query to the immediately previous accepted utterance; this historical observation remains evidence of why query-window isolation was evaluated.
 
-M14D raw-versus-repaired provenance UI remains future work. M14C changes no transcript quality thresholds, STT profile or glossary, E5 vectors, BGE settings, Suggestions prompt, frontend, database, or vector data.
+## M14D: retrieval repair provenance
+
+`context.updated` retains its original raw first-pass `query` and `results`. Only when a policy-accepted effective repair actually produced a completed second E5/BGE pass does the event also carry `transcript_repair`: `applied: true`, the repair request's immutable `raw_text`, effective `repaired_text`, ordered deterministic `changes` (`from`, `to`, `type`), `proposal_status: "accepted"`, and `query_source: "repaired_second_pass"`. Under the default M15 policy, the repair request and provenance refer only to the current raw utterance; any included previous utterance stays original in both queries. The provider's proposed text and confidence are not sent to the UI. A first-pass result, unchanged or rejected proposal, provider failure, or failed second pass has no `transcript_repair` field.
+
+The Relevant Context panel shows a small “Adjusted for retrieval” label and the effective edits when this provenance accompanies its current result. This explains retrieval normalization; it does not correct or replace Live Transcript text, which remains raw and immutable. The panel also shows the label when a completed repaired second pass returns zero accepted context, alongside “No relevant context yet”; the label describes the query used, not relevance success. A later normal result or error replaces the panel state and removes the prior label. The backend generation guard prevents an obsolete retrieval cycle from emitting, and the desktop transport ignores messages from a stopped socket. Suggestion generation still receives only the context results. Provider confidence remains diagnostic telemetry, not a user-facing safety score.
+
+M14D changes no transcript quality thresholds, STT profile or glossary, repair prompt or policy, E5 vectors, BGE settings, Suggestions prompt, database, or vector data.

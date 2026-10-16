@@ -142,6 +142,11 @@ button:disabled {
 .context-list li { border-bottom: 1px solid #334155; margin: 0.75rem 0; padding-bottom: 0.75rem; }
 .context-list p { color: #cbd5e1; margin: 0.5rem 0; }
 .context-list small { color: #94a3b8; }
+.context-repair { margin: 0.75rem 0; padding: 0.6rem 0.75rem; border-left: 2px solid #64748b; color: #cbd5e1; font-size: 0.85rem; }
+.context-repair-label { color: #bfdbfe; font-weight: 600; }
+.context-repair-changes { display: flex; flex-wrap: wrap; gap: 0.25rem 0.85rem; margin: 0.3rem 0; padding: 0; list-style: none; }
+.context-repair-arrow { color: #94a3b8; }
+.context-repair small { color: #94a3b8; }
 
 
 .suggestions-heading {

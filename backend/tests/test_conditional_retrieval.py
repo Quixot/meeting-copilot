@@ -105,24 +105,34 @@ def retriever(
 
 
 @pytest.mark.parametrize(
-    ("raw", "repaired", "language", "filename"),
+    ("raw", "repaired", "language", "filename", "from_text", "to_text"),
     [
         (
             "How do we check that the pecan is alive?",
             "How do we check that the backend is alive?",
             "en",
             "ORION-09",
+            "pecan",
+            "backend",
         ),
         (
             "Content обращается к FastAPI после входа пользователя.",
             "Frontend обращается к FastAPI после входа пользователя.",
             "ru",
             "ORION-04",
+            "Content",
+            "Frontend",
         ),
     ],
 )
 async def test_accepted_repair_runs_one_gated_second_pass_without_mutating_raw(
-    raw: str, repaired: str, language: str, filename: str, context_logs: pytest.LogCaptureFixture
+    raw: str,
+    repaired: str,
+    language: str,
+    filename: str,
+    from_text: str,
+    to_text: str,
+    context_logs: pytest.LogCaptureFixture,
 ) -> None:
     searches: list[tuple[str, int]] = []
     events: list[dict[str, object]] = []
@@ -155,6 +165,14 @@ async def test_accepted_repair_runs_one_gated_second_pass_without_mutating_raw(
             "type": "context.updated",
             "query": raw,
             "results": [candidate.model_dump(mode="json")],
+            "transcript_repair": {
+                "applied": True,
+                "raw_text": raw,
+                "repaired_text": repaired,
+                "changes": [{"from": from_text, "to": to_text, "type": "text_edit"}],
+                "proposal_status": "accepted",
+                "query_source": "repaired_second_pass",
+            },
         }
     ]
     assert "context_source=repaired_second_pass" in context_logs.text
@@ -186,6 +204,7 @@ async def test_first_pass_context_skips_repair_and_second_pass(
     assert searches == [raw]
     assert repair.calls == []
     assert events[0]["results"] == [candidate.model_dump(mode="json")]
+    assert "transcript_repair" not in events[0]
     assert "context_source=first_pass" in context_logs.text
     assert "repair_provider_invoked=False" in context_logs.text
 
@@ -213,6 +232,7 @@ async def test_unchanged_repair_never_retrieves_again(raw: str) -> None:
     assert searches == [raw]
     assert len(repair.calls) == 1
     assert events[0]["results"] == []
+    assert "transcript_repair" not in events[0]
 
 
 async def test_unsafe_ambiguous_proposal_is_rejected_despite_high_confidence(
@@ -241,6 +261,7 @@ async def test_unsafe_ambiguous_proposal_is_rejected_despite_high_confidence(
         await context._task
     assert searches == [raw]
     assert events[0]["query"] == raw and events[0]["results"] == []
+    assert "transcript_repair" not in events[0]
     assert "proposal_status=policy_rejected" in context_logs.text
 
 
@@ -358,7 +379,66 @@ async def test_second_pass_must_pass_bge_and_never_recurses() -> None:
     assert searches == [(raw, 5), (repaired, 5)]
     assert scorer.pairs == [(raw, "Health context"), (repaired, "Health context")]
     assert len(repair.calls) == 1
-    assert events == [{"type": "context.updated", "query": raw, "results": []}]
+    assert events == [
+        {
+            "type": "context.updated",
+            "query": raw,
+            "results": [],
+            "transcript_repair": {
+                "applied": True,
+                "raw_text": raw,
+                "repaired_text": repaired,
+                "changes": [{"from": "pecan", "to": "backend", "type": "text_edit"}],
+                "proposal_status": "accepted",
+                "query_source": "repaired_second_pass",
+            },
+        }
+    ]
+
+
+async def test_repaired_referential_query_and_later_normal_result() -> None:
+    previous = "We discussed the service health endpoint."
+    raw = "What is the pecan health endpoint for it?"
+    repaired = "What is the backend health endpoint for it?"
+    later = "What is the FastAPI health endpoint?"
+    first_query = f"{previous} {raw}"
+    second_query = f"{previous} {repaired}"
+    searches: list[str] = []
+    events: list[dict[str, object]] = []
+
+    async def search(query: str, _limit: int) -> list[Candidate]:
+        searches.append(query)
+        if query in {second_query, later}:
+            return [Candidate("ORION-09", "Health context")]
+        return []
+
+    async def emit(event: dict[str, object]) -> None:
+        events.append(event)
+
+    repair = FakeRepair(RepairProposal(repaired_text=repaired, changed=True, confidence=0.9))
+    context = retriever(search, emit, FakeRelevance({second_query, later}), repair)
+    context.add(transcript(previous))
+    assert context._task is not None
+    await context._task
+    context.add(transcript(raw))
+    assert context._task is not None
+    await context._task
+    assert searches[-2:] == [first_query, second_query]
+    assert repair.calls[-1].raw_text == raw
+    assert events[-1]["query"] == first_query
+    provenance = events[-1]["transcript_repair"]
+    assert isinstance(provenance, dict)
+    assert provenance["raw_text"] == raw
+    assert provenance["repaired_text"] == repaired
+    assert [entry.text for entry in context._entries] == [previous, raw]
+
+    context.add(transcript(later))
+    assert context._task is not None
+    await context._task
+    assert searches[-1] == later
+    assert events[-1]["query"] == later
+    assert "transcript_repair" not in events[-1]
+    assert [entry.text for entry in context._entries] == [previous, raw, later]
 
 
 async def test_relevance_scorer_failure_does_not_trigger_repair() -> None:
@@ -482,6 +562,7 @@ async def test_stale_cycle_cannot_emit_after_newer_result(blocked_stage: str) ->
     assert len(events) == 1
     assert events[0]["query"] == "newer meaningful discussion words"
     assert events[0]["results"] == [Candidate("ORION-04", "New context").model_dump(mode="json")]
+    assert "transcript_repair" not in events[0]
     assert len(searches) == (2 if blocked_stage != "second" else 3)
 
 

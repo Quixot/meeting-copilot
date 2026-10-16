@@ -2,6 +2,15 @@ export type AudioSource = "system" | "microphone";
 
 export type TranscriptEntry = { source: AudioSource; text: string; language: string; transcriptionMs: number; };
 export type ContextResult = { document_id: string; filename: string; chunk_id: string; chunk_index: number; page_number: number | null; section: string | null; text: string; similarity: number; };
+export type TranscriptRepairProvenance = {
+  applied: true;
+  raw_text: string;
+  repaired_text: string;
+  changes: { from: string; to: string; type: string }[];
+  proposal_status: "accepted";
+  query_source: "repaired_second_pass";
+};
+export type ContextUpdate = { results: ContextResult[]; transcriptRepair?: TranscriptRepairProvenance };
 export type SuggestionEvidence = {
   chunk_id: string;
   filename: string;
@@ -28,7 +37,7 @@ export type AudioTransportCallbacks = {
   onSpeechState: (speaking: boolean) => void;
   onTranscript: (entry: TranscriptEntry) => void;
   onTranscriptionError: (message: string) => void;
-  onContext: (results: ContextResult[]) => void;
+  onContext: (update: ContextUpdate) => void;
   onContextError: (message: string) => void;
   onSuggestionStarted: (generationId: string) => void;
   onSuggestions: (generationId: string, suggestions: Suggestion[]) => void;
@@ -95,6 +104,7 @@ export class AudioTransport {
         }, 5_000);
       });
       socket.addEventListener("message", (event) => {
+        if (socket !== this.socket) return;
         if (typeof event.data !== "string") return;
         let message: unknown;
         try {
@@ -131,7 +141,7 @@ export class AudioTransport {
           return;
         }
         if (message.type === "context.updated" && Array.isArray(message.results)) {
-          this.callbacks.onContext(message.results as ContextResult[]);
+          this.callbacks.onContext(parseContextUpdate(message));
           return;
         }
         if (message.type === "context.error") {
@@ -205,6 +215,27 @@ export class AudioTransport {
       this.startTimeout = undefined;
     }
   }
+}
+
+export function parseContextUpdate(message: Record<string, unknown>): ContextUpdate {
+  const results = message.results as ContextResult[];
+  const repair = message.transcript_repair;
+  if (!isRecord(repair)
+    || repair.applied !== true
+    || repair.proposal_status !== "accepted"
+    || repair.query_source !== "repaired_second_pass"
+    || typeof repair.raw_text !== "string"
+    || typeof repair.repaired_text !== "string"
+    || repair.raw_text === repair.repaired_text
+    || !Array.isArray(repair.changes)
+    || repair.changes.length === 0
+    || !repair.changes.every((change) => isRecord(change)
+      && typeof change.from === "string"
+      && typeof change.to === "string"
+      && typeof change.type === "string")) {
+    return { results };
+  }
+  return { results, transcriptRepair: repair as TranscriptRepairProvenance };
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {

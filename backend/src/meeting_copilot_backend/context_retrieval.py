@@ -8,7 +8,9 @@ import os
 from collections import deque
 from dataclasses import dataclass
 from time import perf_counter
-from typing import Awaitable, Callable
+from typing import Awaitable, Callable, Literal
+
+from pydantic import BaseModel
 
 from meeting_copilot_backend.relevance import RelevanceService
 from meeting_copilot_backend.retrieval import RetrievalService
@@ -19,6 +21,7 @@ from meeting_copilot_backend.retrieval_query_policy import (
 )
 from meeting_copilot_backend.transcript_quality import is_standalone_acknowledgement
 from meeting_copilot_backend.transcript_repair import (
+    RepairChange,
     RepairRequest,
     TranscriptRepairProvider,
     evaluate_repair_policy,
@@ -27,6 +30,17 @@ from meeting_copilot_backend.transcript_repair import (
 from meeting_copilot_backend.transcription import TranscriptResult
 
 logger = logging.getLogger("meeting_copilot_backend.context")
+
+
+class AppliedRepairProvenance(BaseModel):
+    """Effective retrieval-only repair for one completed second pass."""
+
+    applied: Literal[True] = True
+    raw_text: str
+    repaired_text: str
+    changes: list[RepairChange]
+    proposal_status: Literal["accepted"] = "accepted"
+    query_source: Literal["repaired_second_pass"] = "repaired_second_pass"
 
 
 @dataclass(frozen=True)
@@ -145,6 +159,7 @@ class MeetingContextRetriever:
             second_e5_ms: float | None = None
             second_bge_ms: float | None = None
             context_source = "first_pass" if results else "none"
+            repair_provenance: AppliedRepairProvenance | None = None
 
             if fallback_triggered:
                 provider_invoked = True
@@ -207,9 +222,14 @@ class MeetingContextRetriever:
                                 if generation != self._generation:
                                     return
                                 second_count = len(second)
-                                if second:
+                                if second_completed:
                                     results = second
                                     context_source = "repaired_second_pass"
+                                    repair_provenance = AppliedRepairProvenance(
+                                        raw_text=request.raw_text,
+                                        repaired_text=repair.repaired_text,
+                                        changes=repair.changes,
+                                    )
                             except asyncio.CancelledError:
                                 raise
                             except Exception:
@@ -261,13 +281,16 @@ class MeetingContextRetriever:
                 second_bge_ms,
             )
             logger.debug("Context updated emit generation=%s", generation)
-            await self._emit(
-                {
-                    "type": "context.updated",
-                    "query": query,
-                    "results": [item.model_dump(mode="json") for item in results],
-                }
-            )
+            event: dict[str, object] = {
+                "type": "context.updated",
+                "query": query,
+                "results": [item.model_dump(mode="json") for item in results],
+            }
+            if repair_provenance is not None:
+                event["transcript_repair"] = repair_provenance.model_dump(
+                    mode="json", by_alias=True
+                )
+            await self._emit(event)
         except asyncio.CancelledError:
             raise
         except Exception:
