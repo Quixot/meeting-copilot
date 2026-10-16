@@ -6,7 +6,6 @@ from sqlalchemy import text
 from meeting_copilot_backend.embedding_profiles import BGE_PROFILE
 from meeting_copilot_backend.embeddings import EmbeddingService
 from meeting_copilot_backend.knowledge_config import KnowledgeConfig
-from meeting_copilot_backend.knowledge_database import engine, sessions
 from meeting_copilot_backend.knowledge_service import DocumentIngestionService
 from meeting_copilot_backend.retrieval import RetrievalService
 
@@ -32,7 +31,8 @@ def anyio_backend() -> str:
 
 
 @pytest.fixture(autouse=True)
-async def isolated_database(tmp_path: Path):
+async def isolated_database(tmp_path: Path, destructive_test_database):
+    sessions, _ = destructive_test_database
     async with sessions() as session:
         await session.execute(text("TRUNCATE document_chunks, documents CASCADE"))
         await session.commit()
@@ -42,12 +42,13 @@ async def isolated_database(tmp_path: Path):
         async with sessions() as session:
             await session.execute(text("TRUNCATE document_chunks, documents CASCADE"))
             await session.commit()
-        await engine.dispose()
 
 
 async def test_retrieval_ranks_nearest_ready_document(
     isolated_database: Path,
+    destructive_test_database,
 ) -> None:
+    sessions, _ = destructive_test_database
     query = "boundary"
     embedder = FakeEmbedder(
         {

@@ -1,14 +1,11 @@
 """Fake model tests; database cases require an explicitly named isolated *_test DB."""
 
 import asyncio
-import os
 from pathlib import Path
 from uuid import UUID
 
 import pytest
 from sqlalchemy import event, select, text
-from sqlalchemy.engine import make_url
-from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 from meeting_copilot_backend.embedding_profiles import BGE_PROFILE, E5_PROFILE, profile_from_config
 from meeting_copilot_backend.embeddings import EmbeddingService, SentenceTransformerEmbedder
@@ -104,14 +101,8 @@ async def test_startup_never_runs_reembedding(monkeypatch: pytest.MonkeyPatch) -
 
 
 @pytest.fixture
-async def database():
-    url = os.getenv("KB_TEST_DATABASE_URL")
-    if not url:
-        pytest.skip("Set KB_TEST_DATABASE_URL to a migrated PostgreSQL *_test database.")
-    if not (make_url(url).database or "").endswith("_test"):
-        pytest.fail("Refusing destructive fixture on a non-_test database.")
-    engine = create_async_engine(url)
-    sessions = async_sessionmaker(engine, expire_on_commit=False)
+async def database(destructive_test_database):
+    sessions, engine = destructive_test_database
 
     async def clear() -> None:
         async with engine.begin() as connection:
@@ -122,7 +113,6 @@ async def database():
         yield sessions, engine
     finally:
         await clear()
-        await engine.dispose()
 
 
 async def seed(sessions, *, tagged: bool = True) -> tuple[UUID, list[UUID]]:

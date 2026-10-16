@@ -6,18 +6,14 @@ They never use the shared development database or initialise embedding infrastru
 
 from __future__ import annotations
 
-import os
 import uuid
 from collections.abc import AsyncIterator
-from urllib.parse import urlsplit
 
 import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import func, select, text
-from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
-from sqlalchemy.pool import NullPool
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from meeting_copilot_backend import main
 from meeting_copilot_backend.knowledge_models import Document, DocumentChunk, Skill
 from meeting_copilot_backend.skills import MAX_SKILL_BYTES
 
@@ -28,28 +24,14 @@ def anyio_backend() -> str:
     return "asyncio"
 
 
-def configured_test_database_url() -> str:
-    """Return DATABASE_URL only when it clearly targets a disposable test database."""
-    database_url = os.environ.get("DATABASE_URL")
-    if not database_url:
-        raise RuntimeError(
-            "Skills API integration tests require DATABASE_URL for an isolated test database."
-        )
-
-    database_name = urlsplit(database_url).path.removeprefix("/")
-    if not database_name.endswith("_test"):
-        raise RuntimeError(
-            "Refusing Skills API database cleanup: DATABASE_URL must name a database ending in "
-            "'_test'."
-        )
-    return database_url
-
-
 @pytest.fixture
-async def skills_api() -> AsyncIterator[tuple[TestClient, async_sessionmaker[AsyncSession]]]:
+async def skills_api(
+    destructive_test_database,
+) -> AsyncIterator[tuple[TestClient, async_sessionmaker[AsyncSession]]]:
     """Provide the API with an isolated async PostgreSQL session factory."""
-    engine = create_async_engine(configured_test_database_url(), poolclass=NullPool)
-    session_factory = async_sessionmaker(engine, expire_on_commit=False)
+    from meeting_copilot_backend import main
+
+    session_factory, _ = destructive_test_database
 
     async def override_get_session() -> AsyncIterator[AsyncSession]:
         async with session_factory() as session:
@@ -69,7 +51,6 @@ async def skills_api() -> AsyncIterator[tuple[TestClient, async_sessionmaker[Asy
         async with session_factory() as session:
             await session.execute(text("TRUNCATE skills, document_chunks, documents CASCADE"))
             await session.commit()
-        await engine.dispose()
 
 
 def upload(client: TestClient, filename: str, content: bytes):
@@ -178,6 +159,8 @@ async def test_skill_upload_duplicate_contract(skills_api) -> None:
 async def test_skill_crud_does_not_touch_knowledge_or_embedding_services(
     skills_api, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    from meeting_copilot_backend import main
+
     client, session_factory = skills_api
     document_id = uuid.uuid4()
     chunk_id = uuid.uuid4()
