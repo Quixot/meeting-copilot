@@ -1,4 +1,5 @@
 import json
+import logging
 from types import SimpleNamespace
 from uuid import UUID
 
@@ -18,7 +19,10 @@ from meeting_copilot_backend.suggestions import (
     FakeSuggestionGenerator,
     MeetingUtterance,
     Suggestion,
+    SuggestionConfig,
+    SuggestionCoordinator,
     SuggestionRequest,
+    suggestion_transport_payloads,
 )
 
 
@@ -134,6 +138,133 @@ async def test_valid_response_maps_evidence_and_generates_domain_id() -> None:
 
     assert response.suggestions[0].evidence_chunk_ids == ["chunk-b"]
     assert UUID(response.suggestions[0].id)
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    ("refs", "expected"),
+    [
+        (["K1"], ["chunk-a"]),
+        (["K2", "K1"], ["chunk-b", "chunk-a"]),
+        (["K1", "K2", "K1"], ["chunk-a", "chunk-b"]),
+        (["K999", "K2", "K998"], ["chunk-b"]),
+    ],
+)
+async def test_provider_resolves_only_distinct_supplied_sources_in_reference_order(
+    refs: list[str], expected: list[str], caplog: pytest.LogCaptureFixture
+) -> None:
+    provider, _ = generator(
+        [
+            json.dumps(
+                {"suggestions": [{"kind": "fact", "text": "Grounded.", "evidence_refs": refs}]}
+            )
+        ]
+    )
+    value = request()
+    value.generation_id = "suggestion-7"
+    logger = logging.getLogger("meeting_copilot_backend.suggestions")
+    logger.addHandler(caplog.handler)
+    try:
+        with caplog.at_level(logging.DEBUG, logger="meeting_copilot_backend.suggestions"):
+            response = await provider.generate(value)
+    finally:
+        logger.removeHandler(caplog.handler)
+
+    assert response.suggestions[0].evidence_chunk_ids == expected
+    assert "generation_id=suggestion-7 context_items=2" in caplog.text
+    assert f"returned_refs={refs!r}" in caplog.text
+    assert f"accepted_refs={len(expected)}" in caplog.text
+
+
+@pytest.mark.anyio
+async def test_provider_deduplicates_two_context_keys_for_the_same_chunk() -> None:
+    provider, _ = generator(
+        [
+            json.dumps(
+                {
+                    "suggestions": [
+                        {"kind": "fact", "text": "Grounded.", "evidence_refs": ["K1", "K2"]}
+                    ]
+                }
+            )
+        ]
+    )
+    value = request()
+    value.context_results[1]["chunk_id"] = "chunk-a"
+
+    response = await provider.generate(value)
+
+    assert response.suggestions[0].evidence_chunk_ids == ["chunk-a"]
+
+
+@pytest.mark.anyio
+async def test_two_documents_keep_both_authoritative_metadata_items() -> None:
+    provider, _ = generator(
+        [
+            json.dumps(
+                {
+                    "suggestions": [
+                        {"kind": "fact", "text": "Two facts.", "evidence_refs": ["K2", "K1"]}
+                    ]
+                }
+            )
+        ]
+    )
+    value = request()
+    value.context_results[1]["filename"] = "storage.md"
+
+    response = await provider.generate(value)
+    payload = suggestion_transport_payloads(response.suggestions, value.context_results)[0]
+
+    assert payload["evidence_chunk_ids"] == ["chunk-b", "chunk-a"]
+    assert [item["filename"] for item in payload["evidence"]] == ["storage.md", "architecture.md"]
+
+
+@pytest.mark.anyio
+async def test_provider_cannot_resolve_a_ref_from_another_generation() -> None:
+    provider, _ = generator(
+        [
+            json.dumps(
+                {
+                    "suggestions": [
+                        {"kind": "fact", "text": "Wrong source.", "evidence_refs": ["K2"]}
+                    ]
+                }
+            )
+        ]
+    )
+    value = request()
+    value.context_results = value.context_results[:1]
+
+    assert (await provider.generate(value)).suggestions == []
+
+
+@pytest.mark.anyio
+async def test_fake_provider_uses_only_supplied_context_chunks() -> None:
+    value = request()
+    response = await FakeSuggestionGenerator().generate(value)
+
+    assert response.suggestions[0].evidence_chunk_ids == ["chunk-a", "chunk-b"]
+    payload = suggestion_transport_payloads(response.suggestions, value.context_results)[0]
+    assert [item["chunk_id"] for item in payload["evidence"]] == ["chunk-a", "chunk-b"]
+
+
+@pytest.mark.anyio
+async def test_provider_parse_failure_emits_error_without_updated_evidence() -> None:
+    provider, _ = generator(["not json"])
+    events: list[dict[str, object]] = []
+
+    async def emit(event: dict[str, object]) -> None:
+        events.append(event)
+
+    coordinator = SuggestionCoordinator(provider, emit, SuggestionConfig(debounce_seconds=0))
+    coordinator.add_utterance("microphone", "Discuss the architecture.")
+    coordinator.context_updated(request().context_results)
+    assert coordinator._task is not None
+    await coordinator._task
+
+    assert [event["type"] for event in events] == ["suggestion.started", "suggestion.error"]
+    assert events[0]["generation_id"] == events[1]["generation_id"]
 
 
 @pytest.mark.anyio

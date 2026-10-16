@@ -1,4 +1,4 @@
-import type { Suggestion } from "./audioTransport";
+import type { Suggestion, SuggestionEvidence } from "./audioTransport";
 import type { SkillSummary } from "./skillsApi";
 import type { SuggestionLifecycle } from "./suggestionLifecycle";
 
@@ -94,17 +94,38 @@ function SuggestionCard({ suggestion }: { suggestion: Suggestion }) {
       <span className="suggestion-kind">{suggestion.kind.replaceAll("_", " ")}</span>
       <p>{suggestion.text}</p>
       {suggestion.evidence && suggestion.evidence.length > 0 && (
-        <p className="suggestion-evidence">
-          Based on: {suggestion.evidence.length === 1
-            ? formatEvidence(suggestion.evidence[0])
-            : `${suggestion.evidence.length} sources`}
-        </p>
+        suggestion.evidence.length === 1
+          ? <p className="suggestion-evidence">Based on: {formatEvidence(suggestion.evidence[0])}</p>
+          : <MultiSourceEvidence evidence={suggestion.evidence} />
       )}
     </li>
   );
 }
 
-function formatEvidence(evidence: NonNullable<Suggestion["evidence"]>[number]) {
+function MultiSourceEvidence({ evidence }: { evidence: SuggestionEvidence[] }) {
+  const totals = new Map<string, number>();
+  for (const source of evidence) totals.set(source.filename, (totals.get(source.filename) ?? 0) + 1);
+  const seen = new Map<string, number>();
+  return (
+    <div className="suggestion-evidence">
+      <span>Sources:</span>
+      <ul>
+        {evidence.map((source) => {
+          const passage = (seen.get(source.filename) ?? 0) + 1;
+          seen.set(source.filename, passage);
+          const total = totals.get(source.filename) ?? 1;
+          return (
+            <li key={source.chunk_id}>
+              {formatEvidence(source)}{total > 1 ? ` · Passage ${passage} of ${total}` : ""}
+            </li>
+          );
+        })}
+      </ul>
+    </div>
+  );
+}
+
+function formatEvidence(evidence: SuggestionEvidence) {
   const details = [evidence.filename, evidence.section, evidence.page_number ? `Page ${evidence.page_number}` : undefined]
     .filter((value): value is string => Boolean(value));
   return details.join(" · ");

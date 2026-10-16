@@ -235,9 +235,19 @@ button:disabled {
   color: #fcd34d;
 }
 
-.suggestion-evidence {
-  color: #94a3b8 !important;
+.suggestion-card .suggestion-evidence {
+  color: #94a3b8;
   font-size: 0.8rem;
+}
+
+.suggestion-evidence ul {
+  list-style: disc;
+  margin: 0.25rem 0 0;
+  padding-left: 1.25rem;
+}
+
+.suggestion-evidence li + li {
+  margin-top: 0.2rem;
 }
 
 .suggestion-history {

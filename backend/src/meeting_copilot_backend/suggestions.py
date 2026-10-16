@@ -45,6 +45,7 @@ class Suggestion(BaseModel):
 class SuggestionRequest(BaseModel):
     utterances: list[MeetingUtterance]
     context_results: list[dict[str, object]]
+    generation_id: str | None = None
     language: SuggestionLanguage = "en"
     meeting_instructions: str | None = None
     recent_suggestions: list[Suggestion] = Field(default_factory=list)
@@ -151,6 +152,7 @@ class SuggestionCoordinator:
             request = SuggestionRequest(
                 utterances=list(self._utterances),
                 context_results=results,
+                generation_id=generation_id,
                 recent_suggestions=list(self._recent_suggestions),
                 active_skills=self._active_skills,
                 language=self._language,
@@ -166,6 +168,7 @@ class SuggestionCoordinator:
                 self._log_lifecycle(generation_id, "superseded")
                 return
 
+            evidence_context = [item.copy() for item in request.context_results]
             response = await self._generator.generate(request)
             suggestions = postprocess_suggestions(request, response.suggestions)
             if generation == self._generation:
@@ -175,7 +178,7 @@ class SuggestionCoordinator:
                     {
                         "type": "suggestion.updated",
                         "generation_id": generation_id,
-                        "suggestions": suggestion_transport_payloads(suggestions, results),
+                        "suggestions": suggestion_transport_payloads(suggestions, evidence_context),
                     }
                 )
                 if generation == self._generation:
@@ -226,6 +229,8 @@ def suggestion_transport_payloads(
             continue
         section = result.get("section")
         page_number = result.get("page_number")
+        if chunk_id in evidence_by_chunk_id:
+            continue
         evidence_by_chunk_id[chunk_id] = SuggestionEvidence(
             chunk_id=chunk_id,
             filename=filename,
@@ -236,10 +241,16 @@ def suggestion_transport_payloads(
     payloads: list[dict[str, object]] = []
     for suggestion in suggestions:
         payload = suggestion.model_dump(mode="json")
+        chunk_ids = list(
+            dict.fromkeys(
+                chunk_id
+                for chunk_id in suggestion.evidence_chunk_ids
+                if chunk_id in evidence_by_chunk_id
+            )
+        )
+        payload["evidence_chunk_ids"] = chunk_ids
         evidence = [
-            evidence_by_chunk_id[chunk_id].model_dump(mode="json")
-            for chunk_id in suggestion.evidence_chunk_ids
-            if chunk_id in evidence_by_chunk_id
+            evidence_by_chunk_id[chunk_id].model_dump(mode="json") for chunk_id in chunk_ids
         ]
         if evidence:
             payload["evidence"] = evidence

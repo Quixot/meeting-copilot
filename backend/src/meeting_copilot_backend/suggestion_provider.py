@@ -88,7 +88,19 @@ class OpenAICompatibleSuggestionGenerator:
         suggestions: list[Suggestion] = []
         grounded = {"fact", "previous_decision", "contradiction", "technical_risk"}
         for item in generated.suggestions[:3]:
-            evidence = [references[ref] for ref in item.evidence_refs if ref in references]
+            evidence = list(
+                dict.fromkeys(references[ref] for ref in item.evidence_refs if ref in references)
+            )
+            invalid_refs = [ref for ref in item.evidence_refs if ref not in references]
+            logger.debug(
+                "Suggestion evidence generation_id=%s context_items=%s returned_refs=%r "
+                "accepted_refs=%s invalid_refs=%r",
+                request.generation_id,
+                len(request.context_results),
+                item.evidence_refs,
+                len(evidence),
+                invalid_refs,
+            )
             if item.kind in grounded and not evidence:
                 continue
             suggestions.append(
@@ -244,6 +256,8 @@ SYSTEM_PROMPT = "\n".join(
         "Grounding policy:",
         "- For fact, previous_decision, contradiction, and technical_risk, the suggestion text",
         "  itself must be supported by its cited supplied knowledge.",
+        "- Use evidence_refs only for supplied KNOWLEDGE keys such as K1. Include every",
+        "  supplied passage that supports a distinct claim; multiple keys are allowed.",
         "- Do not introduce details not present in conversation or supplied knowledge, including",
         "  authentication, audit logging, direct SQL or ORM exposure, CI changes, or package or",
         "  framework requirements.",

@@ -369,7 +369,7 @@ async def test_stale_generation_cannot_emit_a_terminal_event() -> None:
             self.release_first = asyncio.Event()
             self.calls = 0
 
-        async def generate(self, _request: SuggestionRequest) -> SuggestionResponse:
+        async def generate(self, request: SuggestionRequest) -> SuggestionResponse:
             self.calls += 1
             if self.calls == 1:
                 self.first_started.set()
@@ -378,10 +378,22 @@ async def test_stale_generation_cannot_emit_a_terminal_event() -> None:
                 except asyncio.CancelledError:
                     await self.release_first.wait()
                 return SuggestionResponse(
-                    suggestions=[Suggestion(kind="question", text="Old generation.")]
+                    suggestions=[
+                        Suggestion(
+                            kind="question",
+                            text="Old generation.",
+                            evidence_chunk_ids=[str(request.context_results[0]["chunk_id"])],
+                        )
+                    ]
                 )
             return SuggestionResponse(
-                suggestions=[Suggestion(kind="question", text="New generation.")]
+                suggestions=[
+                    Suggestion(
+                        kind="question",
+                        text="New generation.",
+                        evidence_chunk_ids=[str(request.context_results[0]["chunk_id"])],
+                    )
+                ]
             )
 
     generator = CancellationResistantGenerator()
@@ -392,12 +404,12 @@ async def test_stale_generation_cannot_emit_a_terminal_event() -> None:
 
     coordinator = SuggestionCoordinator(generator, emit, SuggestionConfig(debounce_seconds=0))
     coordinator.add_utterance("system", "First meaningful meeting discussion.")
-    coordinator.context_updated([])
+    coordinator.context_updated([{"chunk_id": "old", "filename": "ORION-08"}])
     assert coordinator._task is not None
     first_task = coordinator._task
     await asyncio.wait_for(generator.first_started.wait(), timeout=1)
 
-    coordinator.context_updated([])
+    coordinator.context_updated([{"chunk_id": "new", "filename": "ORION-06"}])
     assert coordinator._task is not None
     await coordinator._task
     generator.release_first.set()
@@ -409,6 +421,39 @@ async def test_stale_generation_cannot_emit_a_terminal_event() -> None:
         "suggestion.updated",
     ]
     assert events[-1]["suggestions"][0]["text"] == "New generation."
+    assert events[-1]["suggestions"][0]["evidence"] == [
+        {"chunk_id": "new", "filename": "ORION-06", "section": None, "page_number": None}
+    ]
+
+
+@pytest.mark.anyio
+async def test_sequential_generations_keep_their_own_evidence_context() -> None:
+    first = Suggestion(kind="fact", text="Worker fact.", evidence_chunk_ids=["worker"])
+    second = Suggestion(kind="fact", text="Storage fact.", evidence_chunk_ids=["storage", "worker"])
+    generator = SequenceGenerator(
+        [SuggestionResponse(suggestions=[first]), SuggestionResponse(suggestions=[second])]
+    )
+    events: list[dict[str, object]] = []
+
+    async def emit(event: dict[str, object]) -> None:
+        events.append(event)
+
+    coordinator = SuggestionCoordinator(generator, emit, SuggestionConfig(debounce_seconds=0))
+    coordinator.add_utterance("system", "Discuss workers and storage.")
+    for chunk_id, filename in (("worker", "ORION-08"), ("storage", "ORION-06")):
+        coordinator.context_updated([{"chunk_id": chunk_id, "filename": filename}])
+        assert coordinator._task is not None
+        await coordinator._task
+
+    updated = [event for event in events if event["type"] == "suggestion.updated"]
+    assert [event["suggestions"][0]["evidence_chunk_ids"] for event in updated] == [
+        ["worker"],
+        ["storage"],
+    ]
+    assert [event["suggestions"][0]["evidence"][0]["filename"] for event in updated] == [
+        "ORION-08",
+        "ORION-06",
+    ]
 
 
 def test_transport_payloads_attach_captured_provenance_without_unknown_ids() -> None:
@@ -438,3 +483,33 @@ def test_transport_payloads_attach_captured_provenance_without_unknown_ids() -> 
             "page_number": None,
         }
     ]
+    assert payloads[0]["evidence_chunk_ids"] == ["known"]
+
+
+def test_transport_keeps_distinct_chunks_from_one_document_without_content() -> None:
+    suggestion = Suggestion(
+        kind="fact",
+        text="Both passages matter.",
+        evidence_chunk_ids=["chunk-2", "chunk-1", "chunk-2", "unknown"],
+    )
+    context = [
+        {
+            "chunk_id": "chunk-1",
+            "filename": "ORION-08",
+            "section": "Workers",
+            "text": "secret body 1",
+        },
+        {
+            "chunk_id": "chunk-2",
+            "filename": "ORION-08",
+            "section": "Queue",
+            "text": "secret body 2",
+        },
+    ]
+
+    payload = suggestion_transport_payloads([suggestion], context)[0]
+
+    assert payload["evidence_chunk_ids"] == ["chunk-2", "chunk-1"]
+    assert [item["section"] for item in payload["evidence"]] == ["Queue", "Workers"]
+    assert [item["filename"] for item in payload["evidence"]] == ["ORION-08", "ORION-08"]
+    assert "secret body" not in str(payload)

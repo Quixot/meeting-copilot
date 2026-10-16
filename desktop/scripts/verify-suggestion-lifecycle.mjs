@@ -19,6 +19,22 @@ try {
     evidence: [{ chunk_id: "chunk-9", filename: "ORION-09", section: "Health", page_number: null }],
   };
   const second = { id: "card-b", kind: "question", text: "Who owns the fix?", evidence_chunk_ids: [] };
+  const combined = {
+    id: "card-c", kind: "fact", text: "Use Redis workers and MinIO objects.",
+    evidence_chunk_ids: ["chunk-8", "chunk-6"],
+    evidence: [
+      { chunk_id: "chunk-8", filename: "ORION-08", section: "Celery and Redis", page_number: null },
+      { chunk_id: "chunk-6", filename: "ORION-06", section: "MinIO", page_number: null },
+    ],
+  };
+  const sameDocument = {
+    ...combined,
+    evidence_chunk_ids: ["chunk-8", "chunk-8b"],
+    evidence: [
+      combined.evidence[0],
+      { chunk_id: "chunk-8b", filename: "ORION-08", section: "Queues", page_number: 2 },
+    ],
+  };
   const render = (state, expanded = false) => renderToStaticMarkup(
     React.createElement(SuggestionsPanel, {
       lifecycle: state, skills: [], historyExpanded: expanded, onHistoryToggle() {},
@@ -39,6 +55,16 @@ try {
   assert.match(html, /Check the health endpoint/);
   assert.match(html, /Based on: ORION-09 · Health/);
   assert.equal(state.history.length, 0);
+
+  const sameDocumentState = suggestionCompleted(
+    suggestionStarted(newSuggestionSession(session), session, "suggestion-1"),
+    session, "suggestion-1", [sameDocument], 1000,
+  );
+  const sameDocumentHtml = render(sameDocumentState);
+  assert.match(sameDocumentHtml, /Sources:/);
+  assert.match(sameDocumentHtml, /ORION-08 · Celery and Redis · Passage 1 of 2/);
+  assert.match(sameDocumentHtml, /ORION-08 · Queues · Page 2 · Passage 2 of 2/);
+  assert.equal((sameDocumentHtml.match(/<li>/g) ?? []).length, 2);
   assert.equal(suggestionCompleted(state, session, "suggestion-1", [first], 1001), state);
   assert.equal(suggestionStarted(state, session, "suggestion-1"), state);
   assert.equal(state.history.length, 0);
@@ -47,13 +73,20 @@ try {
   html = render(state);
   assert.match(html, /Generating suggestions/);
   assert.match(html, /Check the health endpoint/);
-  state = suggestionCompleted(state, session, "suggestion-2", [second], 2000);
+  state = suggestionCompleted(state, session, "suggestion-2", [combined], 2000);
   assert.equal(state.history.length, 1);
   assert.equal(state.history[0].generationId, "suggestion-1");
+  assert.deepEqual(state.displayed.suggestions[0].evidence, combined.evidence);
+  assert.deepEqual(state.history[0].suggestions[0].evidence, first.evidence);
+  assert.equal(suggestionCompleted(state, session, "suggestion-2", [combined], 2001), state);
   html = render(state, true);
   assert.match(html, /History \(1\)/);
-  assert.match(html, /Who owns the fix/);
+  assert.match(html, /Use Redis workers and MinIO objects/);
   assert.match(html, /Check the health endpoint/);
+  assert.match(html, /ORION-08 · Celery and Redis/);
+  assert.match(html, /ORION-06 · MinIO/);
+  assert.equal((html.match(/ORION-06 · MinIO/g) ?? []).length, 1);
+  assert.match(html, /Based on: ORION-09 · Health/);
   assert.equal((html.match(/suggestion-card/g) ?? []).length, 2);
 
   const newer = state;
@@ -68,7 +101,9 @@ try {
   assert.match(html, /Suggestions temporarily unavailable/);
   assert.equal((html.match(/role="status"/g) ?? []).length, 1);
   assert.doesNotMatch(html, /Generating suggestions/);
-  assert.match(html, /Who owns the fix/);
+  assert.match(html, /Use Redis workers and MinIO objects/);
+  assert.match(html, /ORION-08 · Celery and Redis/);
+  assert.match(html, /ORION-06 · MinIO/);
   assert.equal(suggestionFailed(state, session, "suggestion-3"), state);
   assert.equal(suggestionCompleted(state, session, "suggestion-3", [first], 3000), state);
   state = suggestionStarted(state, session, "suggestion-4");
