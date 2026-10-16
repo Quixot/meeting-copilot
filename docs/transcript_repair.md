@@ -1,10 +1,10 @@
-# M14B: semantic transcript recovery foundation and evaluation
+# M14B–M14C: guarded semantic transcript repair and conditional re-retrieval
 
-M14A's measured CORE hotword glossary improved terminology recognition but left live errors: English `backend` became `pecan`, Russian `frontend` became `Content`, and earlier utterances produced `Axis Token`, `excess token`, `Агент`, or `Компания` in place of intended domain terms. M14B tests whether a narrow language model can repair these errors without introducing meaning. It does **not** enter the live meeting pipeline.
+M14A's measured CORE hotword glossary improved terminology recognition but left live errors: English `backend` became `pecan`, Russian `frontend` became `Content`, and earlier utterances produced `Axis Token`, `excess token`, `Агент`, or `Компания` in place of intended domain terms. M14B measured whether a narrow language model can repair these errors without introducing meaning. M14C adds an explicit opt-in, conditional retrieval fallback; repair remains disabled by default.
 
 ## Boundary and contract
 
-Raw STT output remains immutable evidence. Model proposal, effective guarded repair, and retrieval query are separate representations, never edits of `transcript.completed` or the Live Transcript UI. M14B evaluates proposals and effective repairs offline; it does not construct a live repaired retrieval query.
+Raw STT output remains immutable evidence. Model proposal, effective guarded repair, and retrieval query are separate representations, never edits of `transcript.completed` or the Live Transcript UI. M14B evaluated proposals and effective repairs offline; M14C may use an accepted effective repair as a retrieval-only query.
 
 `TranscriptRepairProvider.repair(RepairRequest)` receives only raw text, `en` or `ru` language, and project vocabulary. The default vocabulary is the shared M14A `CORE_GLOSSARY` constant. The request schema forbids extra fields; no Knowledge Base passages, Skills, Suggestions, repository-derived terms, or previous model output are supplied. KB facts would encourage the model to answer or fill in missing meaning instead of transcribing what was said.
 
@@ -16,7 +16,7 @@ The provider prompt says the input raw text is immutable and asks only for a pro
 
 ## Providers and configuration
 
-The fake provider returns identity unless tests inject specific structured outcomes; injected changes pass through the same deterministic policy. The OpenAI-compatible provider uses the existing local LM Studio style, a lazy client, structured JSON response, and temperature 0. Neither is wired to the Suggestions abstraction. Real evaluation requires explicit `TRANSCRIPT_REPAIR_ENABLED=true`; the default is false. `TRANSCRIPT_REPAIR_PROVIDER` defaults to `fake`. Optional settings are `TRANSCRIPT_REPAIR_BASE_URL` (default `http://127.0.0.1:1234/v1`), `TRANSCRIPT_REPAIR_MODEL` (default `openai/gpt-oss-20b`), `TRANSCRIPT_REPAIR_API_KEY` (default `lm-studio`), and `TRANSCRIPT_REPAIR_TIMEOUT_SECONDS` (default `20`). Use an exported environment or your local shell for these evaluation-only settings. They do not enable live repair.
+The fake provider returns identity unless tests inject specific structured outcomes; injected changes pass through the same deterministic policy. The OpenAI-compatible provider uses the existing local LM Studio style, a lazy client, structured JSON response, and temperature 0. Neither is wired to the Suggestions abstraction. Live M14C fallback and real evaluation require explicit `TRANSCRIPT_REPAIR_ENABLED=true`; the default is false. `TRANSCRIPT_REPAIR_PROVIDER` defaults to `fake`, so select `openai_compatible` explicitly for a real local pilot. Optional settings are `TRANSCRIPT_REPAIR_BASE_URL` (default `http://127.0.0.1:1234/v1`), `TRANSCRIPT_REPAIR_MODEL` (default `openai/gpt-oss-20b`), `TRANSCRIPT_REPAIR_API_KEY` (default `lm-studio`), and `TRANSCRIPT_REPAIR_TIMEOUT_SECONDS` (default `20`). The configured timeout bounds the live repair attempt. Use exported environment variables or your local shell; no portable configuration enables repair implicitly.
 
 ## Text-only evaluation
 
@@ -60,6 +60,39 @@ TRANSCRIPT_REPAIR_ENABLED=true TRANSCRIPT_REPAIR_BASE_URL="http://192.168.1.68:1
 
 The output path is ignored by Git. `--help` and `--dry-run` never load or call the model. No real provider run is implied by the fake baseline.
 
-## Future work
+## M14C: conditional semantic re-retrieval
 
-M14C is a proposed conditional semantic re-retrieval step, not part of M14B. Start with raw STT, normal E5 retrieval, and BGE relevance. When useful relevant context exists, continue without calling repair. Only when that path yields no useful context may a reasoning cycle attempt guarded repair once. An unchanged or rejected effective result keeps the original no-context outcome. An accepted changed result may supply a retrieval-only semantic query for a second E5 and BGE pass; use that context only if BGE accepts it. Keep raw STT immutable, never recursively repair, and let provider failure fall back to existing meeting behavior. M14D remains future raw-versus-repaired UI and provenance work. M14B does not change `transcript.completed`, `MeetingSessionRegistry` reasoning history, retrieval, relevance, Suggestions, frontend, database, or vector data.
+The existing TranscriptQualityGate must accept an utterance before it enters reasoning history or can be repaired. The normal path is **STT → rolling raw reasoning query → E5 retrieval → BGE relevance → context**. When BGE accepts any context, the cycle ends without a repair call. The fallback is eligible only with repair explicitly enabled, BGE enabled, the first retrieval and relevance pass completed successfully, and **zero final accepted context items**. Low E5 similarity, a near-threshold BGE score, or a silent Suggestion is not itself a trigger.
+
+The fallback path is **zero accepted context → one guarded repair attempt → accepted changed text → second E5 retrieval → the same BGE gate → context**. Both passes use the same candidate K, model, threshold, and maximum context. An unchanged or policy-rejected repair leaves the original no-context outcome. Malformed output, provider errors, and timeouts fail open to that same outcome. A second pass with no BGE-accepted result also leaves context empty; no third pass or recursive repair occurs. The repaired text is a retrieval-only semantic interpretation: the raw `transcript.completed` event, stored meeting utterance, `context.updated.query`, and Suggestions history remain raw. Future work may decide whether Suggestions should explicitly receive accepted repaired interpretations.
+
+The debounced retriever treats the first pass, repair, and second pass as one generation. A newer transcript or session close cancels and invalidates the older cycle, including a provider or retriever that completes after cancellation. Structured cycle logs give first/second accepted counts, fallback and provider invocation flags, proposal status, effective changed flag, context source (`first_pass`, `repaired_second_pass`, or `none`), and E5/BGE/provider timings. They do not include KB document bodies or API keys. Existing candidate-level relevance logs remain in place.
+
+For a **manual** local-HQ pilot, start LM Studio separately, retain the existing BGE configuration (including threshold `-1.8`), and export:
+
+```bash
+cd /mnt/c/dev/meeting-copilot
+export UV_PROJECT_ENVIRONMENT="$HOME/.venvs/meeting-copilot-backend"
+export TRANSCRIPT_REPAIR_ENABLED=true
+export TRANSCRIPT_REPAIR_PROVIDER=openai_compatible
+export TRANSCRIPT_REPAIR_BASE_URL=http://192.168.1.68:1234/v1
+export TRANSCRIPT_REPAIR_MODEL=openai/gpt-oss-20b
+# The local launcher retains the established local-HQ STT, E5, and BGE settings.
+./scripts/run-local.sh
+```
+
+### Completed local-HQ live validation
+
+| Utterance | First pass | Repair | Second pass and final source |
+| --- | --- | --- | --- |
+| FastAPI statement | Relevant context found | Provider not called | No second retrieval; `context_source=first_pass` |
+| EN `How do we check that the pecan is alive?` | 0 accepted context | Accepted `pecan` → `backend` | Second retrieval found ORION-09; `context_source=repaired_second_pass` |
+| RU `Content обращается к FastAPI после входа пользователя.` | 0 accepted context | Accepted `Content` → `Frontend` | Second retrieval ran, but BGE accepted 0 context; `context_source=none` |
+| Fresh-session `How long does it live?` | 0 accepted context | Fallback triggered; provider invoked; `proposal_status=unchanged` | No second retrieval; `context_source=none` |
+| Correct Redis/Celery transcript | Final accepted context count 0 after relevance rejection | Unchanged | No second retrieval; `context_source=none` |
+
+The RU `Content` case is valid M14C behavior: a safe repair does not guarantee a BGE-accepted result, and the unchanged relevance gate remains authoritative. The Redis/Celery case remains a separate [relevance false-negative backlog item](stt_terminology_live_pilot.md), not a reason to repair correct text or lower the threshold.
+
+In the same session, `How long does it live?` after a backend-health discussion reused prior health context and found ORION-09 on the **first** pass. The fresh-session result above isolates the ambiguous utterance. Keep this same-session carryover as future rolling-context/query-window work; M14C does not change that window.
+
+M14D raw-versus-repaired provenance UI remains future work. M14C changes no transcript quality thresholds, STT profile or glossary, E5 vectors, BGE settings, Suggestions prompt, frontend, database, or vector data.

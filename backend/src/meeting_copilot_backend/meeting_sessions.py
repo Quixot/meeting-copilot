@@ -16,6 +16,7 @@ from meeting_copilot_backend.retrieval import RetrievalService
 from meeting_copilot_backend.skills import MAX_ACTIVE_SKILLS, ActiveSkill
 from meeting_copilot_backend.suggestion_provider import create_suggestion_generator
 from meeting_copilot_backend.suggestions import SuggestionCoordinator, SuggestionLanguage
+from meeting_copilot_backend.transcript_repair import TranscriptRepairProvider
 
 logger = logging.getLogger("meeting_copilot_backend.context")
 Emitter = Callable[[dict[str, object]], Awaitable[None]]
@@ -37,9 +38,13 @@ class MeetingSessionRegistry:
         retrieval: RetrievalService,
         language: str | None = "en",
         relevance: RelevanceService | None = None,
+        repair: TranscriptRepairProvider | None = None,
+        repair_timeout_seconds: float = 20.0,
     ) -> None:
         self._retrieval = retrieval
         self._relevance = relevance
+        self._repair = repair
+        self._repair_timeout_seconds = repair_timeout_seconds
         self._language = TypeAdapter(SuggestionLanguage).validate_python(language)
         self._sessions: dict[str, MeetingSessionState] = {}
         self._activation_lock = asyncio.Lock()
@@ -92,6 +97,8 @@ class MeetingSessionRegistry:
                 self._retrieval,
                 lambda event: self._emit(session_id, event),
                 relevance=self._relevance,
+                repair=self._repair,
+                repair_timeout_seconds=self._repair_timeout_seconds,
             ),
             SuggestionCoordinator(
                 create_suggestion_generator(),

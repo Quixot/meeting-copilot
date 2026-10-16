@@ -36,6 +36,10 @@ from meeting_copilot_backend.skills import DuplicateSkillError, SkillService, re
 from meeting_copilot_backend.speech_segmentation import CompletedSpeechSegment
 from meeting_copilot_backend.stt_debug import debug_capture_from_environment
 from meeting_copilot_backend.transcript_quality import TranscriptQualityGate
+from meeting_copilot_backend.transcript_repair import (
+    TranscriptRepairConfig,
+    create_repair_provider,
+)
 from meeting_copilot_backend.transcription import (
     FasterWhisperBackend,
     TranscriptionConfig,
@@ -207,8 +211,14 @@ knowledge_service = DocumentIngestionService(embedding_service)
 skill_service = SkillService()
 retrieval_service = RetrievalService(embedding_service)
 relevance_service = RelevanceService(RelevanceConfig.from_environment())
+repair_config = TranscriptRepairConfig.from_env()
+repair_provider = create_repair_provider(repair_config) if repair_config.enabled else None
 meeting_sessions = MeetingSessionRegistry(
-    retrieval_service, language=transcription_config.language, relevance=relevance_service
+    retrieval_service,
+    language=transcription_config.language,
+    relevance=relevance_service,
+    repair=repair_provider,
+    repair_timeout_seconds=repair_config.timeout_seconds,
 )
 app = FastAPI(title="Meeting Copilot Backend", lifespan=lifespan)
 app.add_middleware(

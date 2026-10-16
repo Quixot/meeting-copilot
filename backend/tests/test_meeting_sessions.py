@@ -41,6 +41,18 @@ async def emit(_event: dict[str, object]) -> None:
     return None
 
 
+async def test_session_retriever_receives_optional_repair_provider_and_timeout() -> None:
+    provider = object()
+    registry = MeetingSessionRegistry(object(), repair=provider, repair_timeout_seconds=7)
+    session_id = str(uuid4())
+    connection = object()
+    context = registry.activate(session_id, "microphone", connection, emit)
+
+    assert context._repair is provider
+    assert context._repair_timeout_seconds == 7
+    await registry.deactivate(session_id, "microphone", connection)
+
+
 async def activate(
     registry: MeetingSessionRegistry,
     session_id: str,

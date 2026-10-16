@@ -28,6 +28,16 @@ at most three chunks. It fails closed to empty context on relevance-model failur
 standalone KB search remains raw. See [relevance gate](relevance_gate.md) for configuration,
 concurrency/cancellation safety, evidence limitations and manual verification.
 
+M14C adds an opt-in conditional fallback after TranscriptQualityGate acceptance:
+raw STT → existing E5 retrieval → BGE relevance → context. Only a successfully
+completed first pass with zero BGE-accepted context may call the guarded M14B
+repair provider once. An accepted changed repair can form a retrieval-only query
+for a second E5 and BGE pass under the same settings. Unchanged/rejected repairs,
+provider failures, and second-pass misses preserve the original no-context result.
+The same session generation invalidates stale work across both passes. Raw
+transcript events and Suggestions history are unchanged. See
+[transcript repair](transcript_repair.md); M14D UI/provenance remains future work.
+
 Production Knowledge Base vectors use multilingual E5-small with explicit query
 and passage prefixes and a shared typed embedding profile. Each chunk's existing
 metadata records its vector-space identity. Legacy/mismatched vectors are rejected;

@@ -198,6 +198,48 @@ async def test_gate_keeps_raw_transcripts_but_forwards_only_reasoning_transcript
     ]
 
 
+async def test_quality_rejection_never_invokes_conditional_repair(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from meeting_copilot_backend import main
+    from meeting_copilot_backend.context_retrieval import (
+        ContextRetrievalConfig,
+        MeetingContextRetriever,
+    )
+    from meeting_copilot_backend.relevance import RelevanceConfig, RelevanceService
+    from meeting_copilot_backend.transcript_repair import RepairRequest, RepairResult
+
+    class ForbiddenRepair:
+        async def repair(self, _request: RepairRequest) -> RepairResult:
+            pytest.fail("quality-rejected text must never reach repair")
+
+    async def search(_query: str, _limit: int) -> list[object]:
+        pytest.fail("quality-rejected text must never reach retrieval")
+
+    async def emit(_event: dict[str, object]) -> None:
+        pytest.fail("quality-rejected text must not update context")
+
+    context = MeetingContextRetriever(
+        object(),
+        emit,
+        ContextRetrievalConfig(debounce_seconds=0),
+        search,
+        relevance=RelevanceService(RelevanceConfig(enabled=True), scorer=object()),
+        repair=ForbiddenRepair(),
+    )
+    websocket = FakeWebSocket()
+    sessions = FakeMeetingSessions()
+    monkeypatch.setattr(
+        main, "transcription_service", FakeTranscriptionService([result("Okay. Okay.")])
+    )
+    monkeypatch.setattr(main, "meeting_sessions", sessions)
+    await main.emit_transcript(websocket, segment(), context, "meeting-1")
+    assert websocket.events[0]["type"] == "transcript.completed"
+    assert websocket.events[0]["text"] == "Okay. Okay."
+    assert sessions.utterances == []
+    assert context._task is None
+
+
 async def test_rejected_transcript_does_not_cancel_existing_context_work(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

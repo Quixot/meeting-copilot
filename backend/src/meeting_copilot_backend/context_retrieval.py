@@ -6,11 +6,18 @@ import asyncio
 import logging
 from collections import deque
 from dataclasses import dataclass
+from time import perf_counter
 from typing import Awaitable, Callable
 
 from meeting_copilot_backend.relevance import RelevanceService
 from meeting_copilot_backend.retrieval import RetrievalService
 from meeting_copilot_backend.transcript_quality import is_standalone_acknowledgement
+from meeting_copilot_backend.transcript_repair import (
+    RepairRequest,
+    TranscriptRepairProvider,
+    evaluate_repair_policy,
+    validate_source,
+)
 from meeting_copilot_backend.transcription import TranscriptResult
 
 logger = logging.getLogger("meeting_copilot_backend.context")
@@ -32,7 +39,11 @@ class MeetingContextRetriever:
         config: ContextRetrievalConfig = ContextRetrievalConfig(),
         search: Callable[[str, int], Awaitable[list[object]]] | None = None,
         relevance: RelevanceService | None = None,
+        repair: TranscriptRepairProvider | None = None,
+        repair_timeout_seconds: float = 20.0,
     ) -> None:
+        if repair_timeout_seconds <= 0:
+            raise ValueError("repair_timeout_seconds must be positive")
         self._retrieval = retrieval
         self._emit = emit
         self._config = config
@@ -41,6 +52,8 @@ class MeetingContextRetriever:
         self._task: asyncio.Task[None] | None = None
         self._search = search or self._database_search
         self._relevance = relevance
+        self._repair = repair
+        self._repair_timeout_seconds = repair_timeout_seconds
 
     def add(self, transcript: TranscriptResult) -> None:
         self._entries.append(transcript)
@@ -58,6 +71,7 @@ class MeetingContextRetriever:
         self._task = asyncio.create_task(self._retrieve(generation))
 
     async def close(self) -> None:
+        self._generation += 1
         if self._task:
             self._task.cancel()
             await asyncio.gather(self._task, return_exceptions=True)
@@ -79,14 +93,125 @@ class MeetingContextRetriever:
                 if self._relevance is not None and self._relevance.config.enabled
                 else self._config.result_limit
             )
-            results = await self._search(query, candidate_limit)
-            if self._relevance is not None:
-                results = await self._relevance.filter(query, results)
-            logger.debug(
-                "Context retrieval results generation=%s count=%s", generation, len(results)
+            results, first_completed, first_e5_ms, first_bge_ms = await self._search_and_filter(
+                query, candidate_limit
             )
             if generation != self._generation:
                 return
+            first_count = len(results)
+            fallback_triggered = (
+                first_count == 0
+                and first_completed
+                and self._repair is not None
+                and self._relevance is not None
+                and self._relevance.config.enabled
+            )
+            provider_invoked = False
+            proposal_status = "not_attempted"
+            repair_changed = False
+            repair_ms: float | None = None
+            second_executed = False
+            second_completed: bool | None = None
+            second_count: int | None = None
+            second_e5_ms: float | None = None
+            second_bge_ms: float | None = None
+            context_source = "first_pass" if results else "none"
+
+            if fallback_triggered:
+                provider_invoked = True
+                started = perf_counter()
+                try:
+                    request = RepairRequest(
+                        raw_text=query,
+                        language=self._entries[-1].language,
+                    )
+                    assert self._repair is not None
+                    repair = await asyncio.wait_for(
+                        self._repair.repair(request), timeout=self._repair_timeout_seconds
+                    )
+                    repair_ms = (perf_counter() - started) * 1000
+                    if generation != self._generation:
+                        return
+                    validate_source(request, repair)
+                    proposal_status = repair.proposal_status or "unchanged"
+                    repair_changed = repair.changed
+                    if repair.changed:
+                        decision = evaluate_repair_policy(request, repair.repaired_text)
+                        if not decision.accepted:
+                            proposal_status = "policy_rejected"
+                            repair_changed = False
+                            logger.warning(
+                                "Context repair rejected generation=%s reason=%s",
+                                generation,
+                                decision.reason,
+                            )
+                        else:
+                            second_executed = True
+                            try:
+                                (
+                                    second,
+                                    second_completed,
+                                    second_e5_ms,
+                                    second_bge_ms,
+                                ) = await self._search_and_filter(
+                                    repair.repaired_text, candidate_limit
+                                )
+                                if generation != self._generation:
+                                    return
+                                second_count = len(second)
+                                if second:
+                                    results = second
+                                    context_source = "repaired_second_pass"
+                            except asyncio.CancelledError:
+                                raise
+                            except Exception:
+                                logger.exception(
+                                    "Context repaired second pass failed generation=%s", generation
+                                )
+                                second_completed = False
+                                second_count = 0
+                    elif proposal_status == "policy_rejected":
+                        logger.info(
+                            "Context repair rejected generation=%s reason=%s",
+                            generation,
+                            repair.policy_rejection_reason,
+                        )
+                except asyncio.CancelledError:
+                    raise
+                except Exception:
+                    proposal_status = "provider_error"
+                    logger.exception("Context repair provider failed generation=%s", generation)
+                finally:
+                    if repair_ms is None:
+                        repair_ms = (perf_counter() - started) * 1000
+
+            if generation != self._generation:
+                return
+            logger.info(
+                "Context cycle generation=%s first_pass_context_count=%s "
+                "first_pass_completed=%s "
+                "repair_fallback_triggered=%s repair_provider_invoked=%s proposal_status=%s "
+                "repair_changed=%s second_retrieval_executed=%s "
+                "second_pass_completed=%s second_pass_context_count=%s "
+                "context_source=%s first_e5_ms=%.2f "
+                "first_bge_ms=%.2f repair_ms=%s second_e5_ms=%s second_bge_ms=%s",
+                generation,
+                first_count,
+                first_completed,
+                fallback_triggered,
+                provider_invoked,
+                proposal_status,
+                repair_changed,
+                second_executed,
+                second_completed,
+                second_count,
+                context_source,
+                first_e5_ms,
+                first_bge_ms,
+                repair_ms,
+                second_e5_ms,
+                second_bge_ms,
+            )
             logger.debug("Context updated emit generation=%s", generation)
             await self._emit(
                 {
@@ -103,6 +228,24 @@ class MeetingContextRetriever:
                 await self._emit(
                     {"type": "context.error", "message": "Relevant context is unavailable."}
                 )
+
+    async def _search_and_filter(
+        self, query: str, candidate_limit: int
+    ) -> tuple[list[object], bool, float, float]:
+        started = perf_counter()
+        results = await self._search(query, candidate_limit)
+        e5_ms = (perf_counter() - started) * 1000
+        bge_ms = 0.0
+        completed = True
+        if self._relevance is not None:
+            started = perf_counter()
+            status_filter = getattr(self._relevance, "filter_with_status", None)
+            if status_filter is not None:
+                results, completed = await status_filter(query, results)
+            else:
+                results = await self._relevance.filter(query, results)
+            bge_ms = (perf_counter() - started) * 1000
+        return results, completed, e5_ms, bge_ms
 
     async def _database_search(self, query: str, limit: int) -> list[object]:
         logger.debug("Context database search entered excerpt=%r", query[:120])

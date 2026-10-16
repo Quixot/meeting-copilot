@@ -147,13 +147,20 @@ class RelevanceService:
             return scores.tolist()
 
     async def filter(self, query: str, candidates: list[CandidateT]) -> list[CandidateT]:
+        accepted, _completed = await self.filter_with_status(query, candidates)
+        return accepted
+
+    async def filter_with_status(
+        self, query: str, candidates: list[CandidateT]
+    ) -> tuple[list[CandidateT], bool]:
+        """Return accepted candidates and whether relevance completed without scorer failure."""
         config = self.config
         if not config.enabled:
             logger.debug("Relevance enabled=false candidate_count=%s", len(candidates))
-            return candidates
+            return candidates, True
         if not candidates:
             logger.debug("Relevance enabled=true candidate_count=0 accepted_count=0")
-            return []
+            return [], True
         started = perf_counter()
         try:
             scores = await asyncio.to_thread(
@@ -171,7 +178,7 @@ class RelevanceService:
                 config.threshold,
                 (perf_counter() - started) * 1000,
             )
-            return []
+            return [], False
         accepted = [
             candidate
             for candidate, score in zip(candidates, scores, strict=True)
@@ -203,4 +210,4 @@ class RelevanceService:
                 config.threshold,
                 str(score >= config.threshold).lower(),
             )
-        return accepted
+        return accepted, True
