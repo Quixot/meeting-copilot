@@ -97,7 +97,7 @@ try {
   oldSocket.emit("message", { type: "context.updated", results: [result], transcript_repair: repair });
   assert.equal(updates.length, 1);
   assert.equal(transcripts.at(-1).text, repair.raw_text);
-  transport.stop();
+  transport.stop(false);
   const restarted = transport.start("ws://unused", { meetingSessionId: "fresh-2", activeSkillIds: [] });
   const newSocket = FakeSocket.sockets.at(-1);
   newSocket.emit("open");
@@ -107,7 +107,7 @@ try {
   oldSocket.emit("message", { type: "context.updated", results: [result], transcript_repair: repair });
   assert.equal(updates.length, 2);
   assert.equal(updates.at(-1).transcriptRepair, undefined);
-  transport.stop();
+  transport.stop(false);
   console.log("Relevant Context repair provenance verified.");
 } finally {
   await server.close();

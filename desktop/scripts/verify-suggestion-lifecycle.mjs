@@ -159,7 +159,7 @@ try {
   oldSocket.emit("message", { type: "suggestion.updated", generation_id: "suggestion-1", suggestions: [first] });
   assert.equal(state.history.length, 0);
   assert.equal(state.displayed.generationId, "suggestion-1");
-  transport.stop();
+  transport.stop(false);
   const restarted = transport.start("ws://unused", { meetingSessionId: "session-b", activeSkillIds: [] });
   const newSocket = FakeSocket.sockets.at(-1);
   newSocket.emit("open");
@@ -170,7 +170,7 @@ try {
   oldSocket.emit("message", { type: "suggestion.started", generation_id: "suggestion-2" });
   assert.equal(state.history.length, 0);
   assert.equal(state.current.generationId, "suggestion-1");
-  transport.stop();
+  transport.stop(false);
   console.log("Suggestion lifecycle verified.");
 } finally {
   await server.close();

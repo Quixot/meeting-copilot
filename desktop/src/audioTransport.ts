@@ -51,6 +51,7 @@ export type AudioTransportCallbacks = {
   onArtifactStarted: (sessionId: string) => void;
   onArtifactUpdated: (sessionId: string, artifact: MeetingArtifact) => void;
   onArtifactError: (sessionId: string, message: string) => void;
+  onMeetingCompleted?: (sessionId: string) => void;
 };
 
 const streamFormat = { sample_rate: 16_000, channels: 1, sample_format: "s16le" };
@@ -145,6 +146,7 @@ export class AudioTransport {
             return;
           }
           if (message.type === "audio.stop.completed") {
+            if (message.meeting_completed === true) this.callbacks.onMeetingCompleted?.(options.meetingSessionId);
             this.stop(false);
             return;
           }

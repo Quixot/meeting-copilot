@@ -1,0 +1,11 @@
+# M18B Meeting History
+
+An active `MeetingSession` remains in memory while audio sources stream. On the final explicit source stop, the backend waits for pending accepted transcription, closes retrieval and suggestion work, and persists a separate `Meeting` row with its ordered, quality-accepted raw utterances. A session ID has one persisted meeting. Repeated finalization finds the existing row and does not insert utterances again.
+
+The meeting initially has artifact status `generating`, or `skipped` when there is too little accepted speech for an artifact. Artifact generation then uses the M18A accepted transcript preparation and provider. A successful artifact is stored in `meeting_artifacts` and status becomes `ready`. A provider failure changes status to `failed`; the meeting and transcript remain available. The artifact uses JSONB arrays for decisions, action items, and unresolved questions because history reads the artifact as one object and M18B does not query its child items independently. Foreign keys cascade from meetings to utterances and artifacts. No public delete endpoint exists.
+
+The existing WebSocket stays open through artifact generation, and `audio.stop.completed` follows artifact persistence. Decoupling it would require a reliable delivery path after the audio source socket closes; M18B retains the M18A ordering. The database is authoritative: `GET /api/meetings?limit=20&offset=0` returns recent metadata, and `GET /api/meetings/{id}` returns ordered accepted transcript plus artifact and status. The list limit is 1–100 and offset is 0–10,000. The desktop's separate Meeting History view reads these endpoints on entry and via Refresh. A completed live meeting triggers a list refresh. Reopening history after backend restart reads persisted state even if a live event was missed.
+
+Only quality-accepted raw transcript entries are stored. Transcript repair remains retrieval-only, and Knowledge Base context is not stored as meeting evidence. M18B adds no meeting embeddings or search.
+
+Migration `0003_meeting_history` only creates the three history tables and their constraints. Apply it forward on a database selected explicitly for that environment. Integration tests and migration smoke must target a database named `*_test` through `KB_TEST_DATABASE_URL`; no test defaults to `meeting_copilot`.

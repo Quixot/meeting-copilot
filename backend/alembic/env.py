@@ -4,6 +4,7 @@ from sqlalchemy import pool
 from sqlalchemy.ext.asyncio import async_engine_from_config
 
 from alembic import context
+from meeting_copilot_backend import meeting_models  # noqa: F401 - registers history metadata
 from meeting_copilot_backend.alembic_config import migration_url, sanitized_target
 from meeting_copilot_backend.knowledge_models import Base
 

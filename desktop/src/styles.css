@@ -256,6 +256,24 @@ button:disabled {
   padding-top: 0.75rem;
 }
 
+.meeting-artifact h3 {
+  font-size: 0.95rem;
+  margin: 0.8rem 0 0.3rem;
+}
+
+.meeting-artifact p,
+.meeting-artifact ul {
+  margin: 0.3rem 0 0;
+}
+
+.meeting-artifact ul {
+  padding-left: 1.25rem;
+}
+
+.meeting-artifact li + li {
+  margin-top: 0.3rem;
+}
+
 .history-toggle {
   background: transparent;
   color: #bfdbfe;
@@ -349,7 +367,45 @@ button:disabled {
   margin-top: 0.75rem;
 }
 
+.meeting-history-layout {
+  display: grid;
+  grid-template-columns: minmax(13rem, 1fr) minmax(0, 2fr);
+  gap: 1.5rem;
+  margin-top: 1rem;
+}
+
+.meeting-history-list {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+}
+
+.meeting-history-list button {
+  display: block;
+  width: 100%;
+  margin-bottom: 0.5rem;
+  text-align: left;
+}
+
+.meeting-history-list button span {
+  display: block;
+  font-size: 0.85rem;
+  color: #cbd5e1;
+}
+
+.meeting-history-list button[aria-current="true"] {
+  border-color: #60a5fa;
+}
+
+.meeting-history-detail {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
 @media (max-width: 38rem) {
+  .meeting-history-layout {
+    grid-template-columns: 1fr;
+  }
   .app-shell {
     align-items: start;
     padding: 4.5rem 1rem 1rem;

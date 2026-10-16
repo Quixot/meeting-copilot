@@ -5,6 +5,7 @@ import {
   type AudioSource,
   type AudioStartOptions,
   type ContextUpdate,
+  type MeetingArtifact,
   type Suggestion,
   type TranscriptEntry,
 } from "./audioTransport";
@@ -16,6 +17,9 @@ import type { SkillSummary } from "./skillsApi";
 import { PcmAudioCapture } from "./systemAudioCapture";
 import { RelevantContext } from "./RelevantContext";
 import { SuggestionsPanel } from "./SuggestionsPanel";
+import { MeetingArtifactPanel } from "./MeetingArtifactPanel";
+import { MeetingHistoryView } from "./MeetingHistoryView";
+import { artifactFailed, artifactStarted, artifactUpdated, newArtifactSession } from "./artifactLifecycle";
 import {
   newSuggestionSession,
   suggestionCompleted,
@@ -30,7 +34,8 @@ type MicrophoneState = "not-capturing" | "capturing" | "permission-denied" | "er
 type TransportState = "not-streaming" | "streaming" | "error";
 
 export function App() {
-  const [view, setView] = useState<"meeting" | "knowledge" | "skills">("meeting");
+  const [view, setView] = useState<"meeting" | "history" | "knowledge" | "skills">("meeting");
+  const [historyRefreshKey, setHistoryRefreshKey] = useState(0);
   const [connectionState, setConnectionState] = useState<ConnectionState>("disconnected");
   const [systemState, setSystemState] = useState<CaptureState>("not-capturing");
   const [microphoneState, setMicrophoneState] = useState<MicrophoneState>("not-capturing");
@@ -46,6 +51,7 @@ export function App() {
   const [contextUpdate, setContextUpdate] = useState<ContextUpdate>({ results: [] });
   const [contextError, setContextError] = useState<string | undefined>();
   const [suggestionLifecycle, setSuggestionLifecycle] = useState(newSuggestionSession(null));
+  const [artifactLifecycle, setArtifactLifecycle] = useState(newArtifactSession(null));
   const [isSuggestionHistoryExpanded, setIsSuggestionHistoryExpanded] = useState(false);
   const [systemError, setSystemError] = useState<string | undefined>();
   const [microphoneError, setMicrophoneError] = useState<string | undefined>();
@@ -79,6 +85,7 @@ export function App() {
       const snapshot = freezeMeetingSkills(selectedSkillIds, skills);
       meetingSessionIdRef.current = crypto.randomUUID();
       setSuggestionLifecycle(newSuggestionSession(meetingSessionIdRef.current));
+      setArtifactLifecycle(newArtifactSession(meetingSessionIdRef.current));
       setIsSuggestionHistoryExpanded(false);
       meetingSkillSnapshotRef.current = snapshot;
       setMeetingSkillSnapshot(snapshot);
@@ -117,6 +124,18 @@ export function App() {
     setSuggestionLifecycle((state) => suggestionFailed(state, sessionId, generationId));
   };
 
+  const handleArtifactStarted = (sessionId: string) => {
+    setArtifactLifecycle((state) => artifactStarted(state, sessionId));
+  };
+
+  const handleArtifactUpdated = (sessionId: string, artifact: MeetingArtifact) => {
+    setArtifactLifecycle((state) => artifactUpdated(state, sessionId, artifact));
+  };
+
+  const handleArtifactError = (sessionId: string, _message: string) => {
+    setArtifactLifecycle((state) => artifactFailed(state, sessionId));
+  };
+
   const handleContext = (update: ContextUpdate) => {
     setContextUpdate(update);
     setContextError(undefined);
@@ -145,6 +164,10 @@ export function App() {
       onSuggestionStarted: handleSuggestionStarted,
       onSuggestions: handleSuggestions,
       onSuggestionError: handleSuggestionError,
+      onArtifactStarted: handleArtifactStarted,
+      onArtifactUpdated: handleArtifactUpdated,
+      onArtifactError: handleArtifactError,
+      onMeetingCompleted: () => setHistoryRefreshKey((value) => value + 1),
     });
   }
   if (microphoneTransportRef.current === null) {
@@ -165,6 +188,10 @@ export function App() {
       onSuggestionStarted: handleSuggestionStarted,
       onSuggestions: handleSuggestions,
       onSuggestionError: handleSuggestionError,
+      onArtifactStarted: handleArtifactStarted,
+      onArtifactUpdated: handleArtifactUpdated,
+      onArtifactError: handleArtifactError,
+      onMeetingCompleted: () => setHistoryRefreshKey((value) => value + 1),
     });
   }
   if (systemCaptureRef.current === null) {
@@ -230,8 +257,8 @@ export function App() {
     return () => {
       systemCapture?.stop(false);
       microphoneCapture?.stop(false);
-      systemTransport?.stop();
-      microphoneTransport?.stop();
+      systemTransport?.stop(false);
+      microphoneTransport?.stop(false);
     };
   }, []);
 
@@ -246,7 +273,7 @@ export function App() {
       setSystemState("capturing");
     } catch (error) {
       systemCaptureRef.current?.stop(false);
-      systemTransportRef.current?.stop();
+      systemTransportRef.current?.stop(false);
       finishSource("system");
       setSystemState("error");
       setSystemError(errorMessage(error, "Unable to start system audio capture."));
@@ -274,7 +301,7 @@ export function App() {
       setMicrophoneState("capturing");
     } catch (error) {
       microphoneCaptureRef.current?.stop(false);
-      microphoneTransportRef.current?.stop();
+      microphoneTransportRef.current?.stop(false);
       finishSource("microphone");
       const permissionDenied = isPermissionDenied(error);
       setMicrophoneState(permissionDenied ? "permission-denied" : "error");
@@ -310,10 +337,11 @@ export function App() {
     <main className="app-shell">
       <nav className="app-nav" aria-label="Primary navigation">
         <button className={view === "meeting" ? "active" : ""} onClick={() => setView("meeting")} type="button">Meeting</button>
+        <button className={view === "history" ? "active" : ""} onClick={() => setView("history")} type="button">Meeting History</button>
         <button className={view === "knowledge" ? "active" : ""} onClick={() => setView("knowledge")} type="button">Knowledge Base</button>
         <button className={view === "skills" ? "active" : ""} onClick={() => setView("skills")} type="button">Skills</button>
       </nav>
-      {view === "knowledge" ? <KnowledgeBaseView /> : view === "skills" ? (
+      {view === "history" ? <MeetingHistoryView refreshKey={historyRefreshKey} /> : view === "knowledge" ? <KnowledgeBaseView /> : view === "skills" ? (
         <SkillsView
           meetingSkillSnapshot={meetingSkillSnapshot}
           onSelectedSkillIdsChanged={setSelectedSkillIds}
@@ -343,6 +371,7 @@ export function App() {
           onHistoryToggle={() => setIsSuggestionHistoryExpanded((expanded) => !expanded)}
           skills={meetingSkillSnapshot?.skills ?? []}
         />
+        <MeetingArtifactPanel lifecycle={artifactLifecycle} />
         <RelevantContext error={contextError} update={contextUpdate} />
         <section className="system-audio" aria-labelledby="system-audio-title">
           <h2 id="system-audio-title">System Audio</h2>

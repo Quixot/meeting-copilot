@@ -1,4 +1,4 @@
-"""Session-scoped, non-persistent post-meeting artifact generation."""
+"""Session-scoped post-meeting artifact generation."""
 
 from __future__ import annotations
 
@@ -133,7 +133,13 @@ class MeetingArtifactCoordinator:
         self._config = config
 
     async def complete(
-        self, session_id: str, utterances: list[ArtifactUtterance], emit: Emitter
+        self,
+        session_id: str,
+        utterances: list[ArtifactUtterance],
+        emit: Emitter,
+        *,
+        on_ready: Callable[[MeetingArtifact], Awaitable[None]] | None = None,
+        on_failed: Callable[[], Awaitable[None]] | None = None,
     ) -> None:
         prepared = prepare_transcript(utterances, self._config)
         if prepared is None:
@@ -161,7 +167,6 @@ class MeetingArtifactCoordinator:
             await emit({"type": "meeting.artifact.started", "session_id": session_id})
         except RuntimeError:
             logger.info("Meeting artifact session=%s lifecycle=delivery_lost", session_id)
-            return
         started = perf_counter()
         try:
             generated = await self._provider.generate(request)
@@ -172,6 +177,8 @@ class MeetingArtifactCoordinator:
                 session_id,
                 (perf_counter() - started) * 1000,
             )
+            if on_failed is not None:
+                await on_failed()
             try:
                 await emit(
                     {
@@ -183,6 +190,8 @@ class MeetingArtifactCoordinator:
             except RuntimeError:
                 pass
             return
+        if on_ready is not None:
+            await on_ready(artifact)
         logger.info(
             "Meeting artifact session=%s lifecycle=ready provider_ms=%.2f decisions=%s "
             "action_items=%s unresolved_questions=%s",

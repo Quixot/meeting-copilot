@@ -11,6 +11,7 @@ from fastapi import (
     FastAPI,
     File,
     HTTPException,
+    Query,
     UploadFile,
     WebSocket,
     WebSocketDisconnect,
@@ -31,6 +32,11 @@ from meeting_copilot_backend.knowledge_database import get_session, sessions
 from meeting_copilot_backend.knowledge_models import Document, Skill
 from meeting_copilot_backend.knowledge_schemas import DocumentResponse, SearchRequest, SearchResult
 from meeting_copilot_backend.knowledge_service import DocumentIngestionService
+from meeting_copilot_backend.meeting_history import (
+    MeetingDetail,
+    MeetingHistoryRepository,
+    MeetingSummary,
+)
 from meeting_copilot_backend.meeting_sessions import MeetingSessionRegistry
 from meeting_copilot_backend.relevance import RelevanceConfig, RelevanceService
 from meeting_copilot_backend.retrieval import RetrievalService
@@ -216,6 +222,7 @@ retrieval_service = RetrievalService(embedding_service)
 relevance_service = RelevanceService(RelevanceConfig.from_environment())
 repair_config = TranscriptRepairConfig.from_env()
 repair_provider = create_repair_provider(repair_config) if repair_config.enabled else None
+meeting_history = MeetingHistoryRepository(sessions)
 meeting_sessions = MeetingSessionRegistry(
     retrieval_service,
     language=transcription_config.language,
@@ -223,6 +230,7 @@ meeting_sessions = MeetingSessionRegistry(
     repair=repair_provider,
     repair_timeout_seconds=repair_config.timeout_seconds,
     context_config=ContextRetrievalConfig.from_environment(),
+    history=meeting_history,
 )
 app = FastAPI(title="Meeting Copilot Backend", lifespan=lifespan)
 app.add_middleware(
@@ -310,6 +318,21 @@ async def health() -> dict[str, str]:
     return {"status": "ok"}
 
 
+@app.get("/api/meetings", response_model=list[MeetingSummary])
+async def list_meetings(
+    limit: int = Query(20, ge=1, le=100), offset: int = Query(0, ge=0, le=10_000)
+) -> list[MeetingSummary]:
+    return await meeting_history.list_meetings(limit, offset)
+
+
+@app.get("/api/meetings/{meeting_id}", response_model=MeetingDetail)
+async def get_meeting(meeting_id: UUID) -> MeetingDetail:
+    meeting = await meeting_history.get_meeting(meeting_id)
+    if meeting is None:
+        raise HTTPException(404, "Meeting not found.")
+    return meeting
+
+
 @app.websocket("/ws")
 async def websocket_endpoint(websocket: WebSocket) -> None:
     ingestor = AudioIngestor(vad_config=vad_config)
@@ -394,8 +417,17 @@ async def websocket_endpoint(websocket: WebSocket) -> None:
                         if task is not None:
                             pending.add(task)
                             task.add_done_callback(pending.discard)
-                    await meeting_sessions.deactivate(
-                        meeting_session_id, source_before_stop, websocket
+                    if pending:
+                        await asyncio.gather(*tuple(pending), return_exceptions=True)
+                    completed = await meeting_sessions.deactivate(
+                        meeting_session_id, source_before_stop, websocket, finalize=True
+                    )
+                    await websocket.send_json(
+                        {
+                            "type": "audio.stop.completed",
+                            "session_id": meeting_session_id,
+                            "meeting_completed": completed,
+                        }
                     )
                     context_retriever = None
                 continue

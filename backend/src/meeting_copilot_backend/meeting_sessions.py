@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import logging
 from dataclasses import dataclass, field
+from datetime import datetime, timezone
 from typing import Awaitable, Callable
 from uuid import UUID
 
@@ -20,7 +21,9 @@ from meeting_copilot_backend.meeting_artifacts import (
     ArtifactUtterance,
     MeetingArtifactCoordinator,
     MeetingArtifactProvider,
+    prepare_transcript,
 )
+from meeting_copilot_backend.meeting_history import MeetingHistoryRepository
 from meeting_copilot_backend.relevance import RelevanceService
 from meeting_copilot_backend.retrieval import RetrievalService
 from meeting_copilot_backend.skills import MAX_ACTIVE_SKILLS, ActiveSkill
@@ -39,6 +42,7 @@ class MeetingSessionState:
     artifacts: MeetingArtifactCoordinator
     connections: dict[int, tuple[str, Emitter]] = field(default_factory=dict)
     accepted_utterances: list[ArtifactUtterance] = field(default_factory=list)
+    started_at: datetime = field(default_factory=lambda: datetime.now(timezone.utc))
     active_skills: tuple[ActiveSkill, ...] = ()
     active_skill_ids: tuple[str, ...] = ()
     language: SuggestionLanguage = "en"
@@ -55,6 +59,7 @@ class MeetingSessionRegistry:
         context_config: ContextRetrievalConfig = ContextRetrievalConfig(),
         artifact_provider: MeetingArtifactProvider | None = None,
         artifact_config: ArtifactConfig | None = None,
+        history: MeetingHistoryRepository | None = None,
     ) -> None:
         self._retrieval = retrieval
         self._relevance = relevance
@@ -63,6 +68,7 @@ class MeetingSessionRegistry:
         self._context_config = context_config
         self._artifact_provider = artifact_provider or create_meeting_artifact_provider()
         self._artifact_config = artifact_config or ArtifactConfig.from_environment()
+        self._history = history
         self._language = TypeAdapter(SuggestionLanguage).validate_python(language)
         self._sessions: dict[str, MeetingSessionState] = {}
         self._activation_lock = asyncio.Lock()
@@ -161,7 +167,31 @@ class MeetingSessionRegistry:
             await state.retriever.close()
             await state.suggestions.close()
             if finalize:
-                await state.artifacts.complete(session_id, state.accepted_utterances, detached[1])
+                if self._history is None:
+                    await state.artifacts.complete(
+                        session_id, state.accepted_utterances, detached[1]
+                    )
+                else:
+                    prepared = prepare_transcript(state.accepted_utterances, self._artifact_config)
+                    persisted = await self._history.finalize(
+                        session_id,
+                        state.started_at,
+                        datetime.now(timezone.utc),
+                        state.accepted_utterances,
+                        generate_artifact=prepared is not None,
+                    )
+                    if persisted.created and prepared is not None:
+                        await state.artifacts.complete(
+                            session_id,
+                            state.accepted_utterances,
+                            detached[1],
+                            on_ready=lambda artifact: self._history.store_artifact(
+                                persisted.id, session_id, artifact
+                            ),
+                            on_failed=lambda: self._history.mark_artifact_failed(
+                                persisted.id, session_id
+                            ),
+                        )
             logger.debug("Removed meeting session %s", session_id)
             return finalize
         return False
