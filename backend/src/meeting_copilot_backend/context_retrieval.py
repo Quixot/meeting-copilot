@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import os
 from collections import deque
 from dataclasses import dataclass
 from time import perf_counter
@@ -11,6 +12,11 @@ from typing import Awaitable, Callable
 
 from meeting_copilot_backend.relevance import RelevanceService
 from meeting_copilot_backend.retrieval import RetrievalService
+from meeting_copilot_backend.retrieval_query_policy import (
+    RetrievalQueryDecision,
+    RetrievalQueryStrategy,
+    build_retrieval_query,
+)
 from meeting_copilot_backend.transcript_quality import is_standalone_acknowledgement
 from meeting_copilot_backend.transcript_repair import (
     RepairRequest,
@@ -29,6 +35,20 @@ class ContextRetrievalConfig:
     debounce_seconds: float = 1.5
     result_limit: int = 3
     minimum_words: int = 4
+    query_strategy: RetrievalQueryStrategy = RetrievalQueryStrategy.REFERENTIAL_PREVIOUS
+
+    def __post_init__(self) -> None:
+        try:
+            strategy = RetrievalQueryStrategy(self.query_strategy)
+        except ValueError as error:
+            raise ValueError(
+                "RETRIEVAL_QUERY_STRATEGY must be 'referential_previous' or 'current_rolling'"
+            ) from error
+        object.__setattr__(self, "query_strategy", strategy)
+
+    @classmethod
+    def from_environment(cls) -> ContextRetrievalConfig:
+        return cls(query_strategy=os.getenv("RETRIEVAL_QUERY_STRATEGY", "referential_previous"))
 
 
 class MeetingContextRetriever:
@@ -41,6 +61,7 @@ class MeetingContextRetriever:
         relevance: RelevanceService | None = None,
         repair: TranscriptRepairProvider | None = None,
         repair_timeout_seconds: float = 20.0,
+        session_id: str | None = None,
     ) -> None:
         if repair_timeout_seconds <= 0:
             raise ValueError("repair_timeout_seconds must be positive")
@@ -54,6 +75,7 @@ class MeetingContextRetriever:
         self._relevance = relevance
         self._repair = repair
         self._repair_timeout_seconds = repair_timeout_seconds
+        self._session_id = session_id
 
     def add(self, transcript: TranscriptResult) -> None:
         self._entries.append(transcript)
@@ -79,12 +101,19 @@ class MeetingContextRetriever:
     async def _retrieve(self, generation: int) -> None:
         try:
             await asyncio.sleep(self._config.debounce_seconds)
-            query = " ".join(entry.text.strip() for entry in self._entries).strip()
+            entries = tuple(self._entries)
+            current = entries[-1]
+            history = tuple(entry.text for entry in entries[:-1])
+            first_query = build_retrieval_query(
+                history, current.text, current.language, self._config.query_strategy
+            )
+            query = first_query.query
             if len(query.split()) < self._config.minimum_words or is_standalone_acknowledgement(
                 query
             ):
                 logger.debug("Context rejected generation=%s", generation)
                 return
+            self._log_query(first_query, "raw_first_pass", generation)
             logger.debug(
                 "Context retrieval start generation=%s excerpt=%r", generation, query[:120]
             )
@@ -121,10 +150,12 @@ class MeetingContextRetriever:
                 provider_invoked = True
                 started = perf_counter()
                 try:
-                    request = RepairRequest(
-                        raw_text=query,
-                        language=self._entries[-1].language,
+                    repair_input = (
+                        query
+                        if self._config.query_strategy is RetrievalQueryStrategy.CURRENT_ROLLING
+                        else current.text
                     )
+                    request = RepairRequest(raw_text=repair_input, language=current.language)
                     assert self._repair is not None
                     repair = await asyncio.wait_for(
                         self._repair.repair(request), timeout=self._repair_timeout_seconds
@@ -148,13 +179,30 @@ class MeetingContextRetriever:
                         else:
                             second_executed = True
                             try:
+                                second_query = (
+                                    RetrievalQueryDecision(
+                                        repair.repaired_text,
+                                        first_query.included_previous,
+                                        "rolling_history",
+                                        first_query.utterance_count,
+                                    )
+                                    if self._config.query_strategy
+                                    is RetrievalQueryStrategy.CURRENT_ROLLING
+                                    else build_retrieval_query(
+                                        history,
+                                        repair.repaired_text,
+                                        current.language,
+                                        self._config.query_strategy,
+                                    )
+                                )
+                                self._log_query(second_query, "repaired_second_pass", generation)
                                 (
                                     second,
                                     second_completed,
                                     second_e5_ms,
                                     second_bge_ms,
                                 ) = await self._search_and_filter(
-                                    repair.repaired_text, candidate_limit
+                                    second_query.query, candidate_limit
                                 )
                                 if generation != self._generation:
                                     return
@@ -228,6 +276,19 @@ class MeetingContextRetriever:
                 await self._emit(
                     {"type": "context.error", "message": "Relevant context is unavailable."}
                 )
+
+    def _log_query(self, decision: RetrievalQueryDecision, source: str, generation: int) -> None:
+        logger.info(
+            "Context retrieval query session=%s generation=%s strategy=%s "
+            "included_previous=%s decision_reason=%s utterance_count=%s query_source=%s",
+            self._session_id,
+            generation,
+            self._config.query_strategy.value,
+            decision.included_previous,
+            decision.reason,
+            decision.utterance_count,
+            source,
+        )
 
     async def _search_and_filter(
         self, query: str, candidate_limit: int

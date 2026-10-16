@@ -6,6 +6,7 @@ from meeting_copilot_backend.context_retrieval import (
     ContextRetrievalConfig,
     MeetingContextRetriever,
 )
+from meeting_copilot_backend.retrieval_query_policy import RetrievalQueryStrategy
 from meeting_copilot_backend.transcription import TranscriptResult
 
 
@@ -34,7 +35,12 @@ async def test_meaningful_context_is_bounded_and_emitted() -> None:
         events.append(event)
 
     retriever = MeetingContextRetriever(
-        object(), emit, ContextRetrievalConfig(debounce_seconds=0), search
+        object(),
+        emit,
+        ContextRetrievalConfig(
+            debounce_seconds=0, query_strategy=RetrievalQueryStrategy.CURRENT_ROLLING
+        ),
+        search,
     )
     for text in ["one two three four", "five six seven eight", "nine ten eleven twelve"]:
         retriever.add(transcript(text))
@@ -83,7 +89,12 @@ async def test_fourth_utterance_evicts_oldest_and_sources_combine() -> None:
         return None
 
     retriever = MeetingContextRetriever(
-        object(), emit, ContextRetrievalConfig(debounce_seconds=0), search
+        object(),
+        emit,
+        ContextRetrievalConfig(
+            debounce_seconds=0, query_strategy=RetrievalQueryStrategy.CURRENT_ROLLING
+        ),
+        search,
     )
     retriever.add(transcript("old words should leave window", "system"))
     retriever.add(transcript("homepage navigation needs reconsideration", "system"))
@@ -127,6 +138,6 @@ async def test_zero_results_and_failure_are_recoverable() -> None:
     assert events[0]["type"] == "context.error"
     assert events[-1] == {
         "type": "context.updated",
-        "query": "first meaningful meeting discussion second meaningful meeting discussion",
+        "query": "second meaningful meeting discussion",
         "results": [],
     }

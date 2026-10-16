@@ -3,7 +3,7 @@
 The live context coordinator now runs:
 
 ```text
-meaningful rolling transcript query
+meaningful M15C retrieval query (current, plus previous only for a v1 reference)
   -> multilingual E5 / pgvector Top-5 (candidate generation)
   -> CPU BGE CrossEncoder: one batch of query/chunk pairs
   -> keep raw relevance logit >= configured threshold
@@ -18,6 +18,8 @@ and API payload; no frontend or domain-schema changes are needed. Raw relevance
 scores are used internally/logged, never substituted for similarity.
 The standalone `POST /api/knowledge/search` endpoint remains raw semantic search
 with its existing limit/defaults and vector-space guard.
+`RETRIEVAL_QUERY_STRATEGY=current_rolling` is an explicit rollback option for
+meeting retrieval; it does not change this relevance gate or the Search API.
 
 ## Explicit configuration
 

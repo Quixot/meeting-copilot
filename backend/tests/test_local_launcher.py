@@ -27,6 +27,15 @@ def test_local_launcher_defaults_to_hybrid_and_sources_pilot_resolution() -> Non
     )
 
 
+def test_local_launcher_preserves_retrieval_strategy_override() -> None:
+    contents = (ROOT / "scripts" / "run-local.sh").read_text()
+    assert "  RETRIEVAL_QUERY_STRATEGY\n" in contents
+    assert (
+        'export RETRIEVAL_QUERY_STRATEGY="${RETRIEVAL_QUERY_STRATEGY-referential_previous}"'
+        in contents
+    )
+
+
 def test_local_launcher_supports_opt_in_russian_cuda_profile() -> None:
     contents = (Path(__file__).parents[2] / "scripts" / "run-local.sh").read_text()
 

@@ -193,7 +193,10 @@ async def test_rolling_query_matches_production_retriever() -> None:
         return None
 
     retriever = MeetingContextRetriever(
-        object(), emit, ContextRetrievalConfig(debounce_seconds=0), search
+        object(),
+        emit,
+        ContextRetrievalConfig(debounce_seconds=0, query_strategy="current_rolling"),
+        search,
     )
     for utterance in (*item.history, item.current):
         retriever.add(TranscriptResult("system", utterance, "en", 1000, 10, 0.01))

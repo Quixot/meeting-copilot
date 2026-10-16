@@ -10,7 +10,10 @@ from uuid import UUID
 
 from pydantic import TypeAdapter
 
-from meeting_copilot_backend.context_retrieval import MeetingContextRetriever
+from meeting_copilot_backend.context_retrieval import (
+    ContextRetrievalConfig,
+    MeetingContextRetriever,
+)
 from meeting_copilot_backend.relevance import RelevanceService
 from meeting_copilot_backend.retrieval import RetrievalService
 from meeting_copilot_backend.skills import MAX_ACTIVE_SKILLS, ActiveSkill
@@ -40,11 +43,13 @@ class MeetingSessionRegistry:
         relevance: RelevanceService | None = None,
         repair: TranscriptRepairProvider | None = None,
         repair_timeout_seconds: float = 20.0,
+        context_config: ContextRetrievalConfig = ContextRetrievalConfig(),
     ) -> None:
         self._retrieval = retrieval
         self._relevance = relevance
         self._repair = repair
         self._repair_timeout_seconds = repair_timeout_seconds
+        self._context_config = context_config
         self._language = TypeAdapter(SuggestionLanguage).validate_python(language)
         self._sessions: dict[str, MeetingSessionState] = {}
         self._activation_lock = asyncio.Lock()
@@ -96,9 +101,11 @@ class MeetingSessionRegistry:
             MeetingContextRetriever(
                 self._retrieval,
                 lambda event: self._emit(session_id, event),
+                config=self._context_config,
                 relevance=self._relevance,
                 repair=self._repair,
                 repair_timeout_seconds=self._repair_timeout_seconds,
+                session_id=session_id,
             ),
             SuggestionCoordinator(
                 create_suggestion_generator(),

@@ -20,7 +20,10 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from meeting_copilot_backend.audio_ingestion import AudioIngestor, VADConfig
-from meeting_copilot_backend.context_retrieval import MeetingContextRetriever
+from meeting_copilot_backend.context_retrieval import (
+    ContextRetrievalConfig,
+    MeetingContextRetriever,
+)
 from meeting_copilot_backend.embedding_profiles import profile_from_config
 from meeting_copilot_backend.embeddings import EmbeddingService, SentenceTransformerEmbedder
 from meeting_copilot_backend.knowledge_config import KnowledgeConfig
@@ -219,6 +222,7 @@ meeting_sessions = MeetingSessionRegistry(
     relevance=relevance_service,
     repair=repair_provider,
     repair_timeout_seconds=repair_config.timeout_seconds,
+    context_config=ContextRetrievalConfig.from_environment(),
 )
 app = FastAPI(title="Meeting Copilot Backend", lifespan=lifespan)
 app.add_middleware(

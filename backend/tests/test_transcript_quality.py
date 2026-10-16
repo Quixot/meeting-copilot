@@ -198,6 +198,47 @@ async def test_gate_keeps_raw_transcripts_but_forwards_only_reasoning_transcript
     ]
 
 
+async def test_rejected_utterance_never_becomes_previous_retrieval_context(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from meeting_copilot_backend import main
+    from meeting_copilot_backend.context_retrieval import (
+        ContextRetrievalConfig,
+        MeetingContextRetriever,
+    )
+
+    previous = "The access token lifetime is short."
+    current = "Can we make it longer?"
+    monkeypatch.setattr(
+        main,
+        "transcription_service",
+        FakeTranscriptionService(
+            [result(previous), result("Okay. Okay. Okay. Thank you. Okay."), result(current)]
+        ),
+    )
+    monkeypatch.setattr(main, "meeting_sessions", FakeMeetingSessions())
+    queries: list[str] = []
+
+    async def search(query: str, _limit: int) -> list[object]:
+        queries.append(query)
+        return []
+
+    async def emit(_event: dict[str, object]) -> None:
+        pass
+
+    context = MeetingContextRetriever(
+        object(), emit, ContextRetrievalConfig(debounce_seconds=0), search
+    )
+    websocket = FakeWebSocket()
+    for _ in range(3):
+        await main.emit_transcript(websocket, segment(), context, "meeting-quality")
+        if context._task is not None:
+            await context._task
+
+    assert queries == [previous, f"{previous} {current}"]
+    assert [entry.text for entry in context._entries] == [previous, current]
+
+
 async def test_quality_rejection_never_invokes_conditional_repair(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

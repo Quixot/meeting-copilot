@@ -111,10 +111,12 @@ the migration document by assumption.
 
 Default material-difference tolerance is 0.1 raw-logit units (a disclosed diagnostic
 heuristic; override with `--live-score-tolerance`). A larger min/max difference
-flags follow-up of the exact rolling production query, candidate text/corpus,
+flags follow-up of the exact production query, candidate text/corpus,
 model snapshot, and runtime before threshold tuning. It suggests input mismatch;
-it does **not** prove a query-construction bug. Production's rolling query can
-contain more than the latest recognized sentence; this harness deliberately does not.
+it does **not** prove a query-construction bug. At the time of this calibration,
+production's rolling query could contain more than the latest recognized sentence;
+the harness deliberately did not. M15C subsequently replaced the default query
+with the conservative `referential_previous` v1 policy.
 
 ## Cold versus warm latency
 

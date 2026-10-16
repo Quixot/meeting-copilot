@@ -467,20 +467,20 @@ async def test_stale_cycle_cannot_emit_after_newer_result(blocked_stage: str) ->
         events.append(event)
 
     repair = BlockingRepair(RepairProposal(repaired_text=repaired, changed=True, confidence=0.99))
-    relevance = FakeRelevance({f"{raw} newer meaningful words"})
+    relevance = FakeRelevance({"newer meaningful discussion words"})
     context = retriever(search, emit, relevance, repair)
     context.add(transcript(raw))
     old_task = context._task
     assert old_task is not None
     await asyncio.wait_for(entered.wait(), timeout=1)
-    context.add(transcript("newer meaningful words"))
+    context.add(transcript("newer meaningful discussion words"))
     new_task = context._task
     assert new_task is not None
     await new_task
     release.set()
     await old_task
     assert len(events) == 1
-    assert events[0]["query"] == f"{raw} newer meaningful words"
+    assert events[0]["query"] == "newer meaningful discussion words"
     assert events[0]["results"] == [Candidate("ORION-04", "New context").model_dump(mode="json")]
     assert len(searches) == (2 if blocked_stage != "second" else 3)
 
