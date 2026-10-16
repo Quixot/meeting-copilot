@@ -1,0 +1,20 @@
+{
+  "schema_version": 1,
+  "case_count": 32,
+  "language_counts": {
+    "en": 16,
+    "ru": 16
+  },
+  "category_counts": {
+    "self_contained": 6,
+    "coreference_required": 6,
+    "same_topic_followup": 4,
+    "topic_switch": 6,
+    "stale_context_no_answer": 4,
+    "ambiguous_without_context": 4,
+    "longer_history_with_recent_topic": 2
+  },
+  "sha256": "55257c7fbabd883235f6e5e0547d3a00d74639d3eb0abbfb0c89ee3d11b3894c",
+  "creation_purpose": "M15B held-out query-strategy validation",
+  "freeze_note": "Do not modify after baseline evaluation without creating a new dataset version."
+}

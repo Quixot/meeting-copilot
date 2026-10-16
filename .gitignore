@@ -76,3 +76,11 @@ backend/data/stt_terminology_benchmark/*
 !backend/data/transcript_repair_eval/
 backend/data/transcript_repair_eval/*
 !backend/data/transcript_repair_eval/manifest.jsonl
+
+# Track fixed query-isolation cases; keep local measurements out of Git.
+!backend/data/retrieval_query_eval/
+backend/data/retrieval_query_eval/*
+!backend/data/retrieval_query_eval/manifest.jsonl
+!backend/data/retrieval_query_eval/heldout_manifest.jsonl
+!backend/data/retrieval_query_eval/heldout_manifest.metadata.json
+!backend/data/retrieval_query_eval/v2_policy.metadata.json

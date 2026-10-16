@@ -1,0 +1,10 @@
+{
+  "schema_version": 1,
+  "strategy": "referential_previous_v2",
+  "implementation_file": "backend/src/meeting_copilot_backend/retrieval_query_eval.py",
+  "implementation_sha256": "15c9051f12338650d7e4f1a3581006dd4f2061d77018039446836e5f950141c1",
+  "design_source": "M15A 38-case development manifest and known coordinated follow-up miss only",
+  "development_manifest_sha256": "731911ecb6760579f8f30c45fae01834cfd6372d03af0cc4f2ea0268a2ee3d7b",
+  "heldout_manifest_sha256": "55257c7fbabd883235f6e5e0547d3a00d74639d3eb0abbfb0c89ee3d11b3894c",
+  "freeze_note": "Do not alter v2 heuristic after validation results are observed."
+}
