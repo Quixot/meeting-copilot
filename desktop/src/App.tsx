@@ -15,15 +15,19 @@ import { SkillsView } from "./SkillsView";
 import type { SkillSummary } from "./skillsApi";
 import { PcmAudioCapture } from "./systemAudioCapture";
 import { RelevantContext } from "./RelevantContext";
+import { SuggestionsPanel } from "./SuggestionsPanel";
+import {
+  newSuggestionSession,
+  suggestionCompleted,
+  suggestionFailed,
+  suggestionStarted,
+} from "./suggestionLifecycle";
 
 
 type ConnectionState = "connected" | "disconnected";
 type CaptureState = "not-capturing" | "capturing" | "error";
 type MicrophoneState = "not-capturing" | "capturing" | "permission-denied" | "error";
 type TransportState = "not-streaming" | "streaming" | "error";
-type SuggestionHistorySet = { suggestions: Suggestion[]; timestamp: number };
-
-const SUGGESTION_HISTORY_LIMIT = 10;
 
 export function App() {
   const [view, setView] = useState<"meeting" | "knowledge" | "skills">("meeting");
@@ -41,10 +45,7 @@ export function App() {
   const [transcriptionError, setTranscriptionError] = useState<string | undefined>();
   const [contextUpdate, setContextUpdate] = useState<ContextUpdate>({ results: [] });
   const [contextError, setContextError] = useState<string | undefined>();
-  const [suggestions, setSuggestions] = useState<Suggestion[]>([]);
-  const [suggestionError, setSuggestionError] = useState<string | undefined>();
-  const [isSuggestionGenerating, setIsSuggestionGenerating] = useState(false);
-  const [suggestionHistory, setSuggestionHistory] = useState<SuggestionHistorySet[]>([]);
+  const [suggestionLifecycle, setSuggestionLifecycle] = useState(newSuggestionSession(null));
   const [isSuggestionHistoryExpanded, setIsSuggestionHistoryExpanded] = useState(false);
   const [systemError, setSystemError] = useState<string | undefined>();
   const [microphoneError, setMicrophoneError] = useState<string | undefined>();
@@ -61,15 +62,13 @@ export function App() {
   const microphoneTransportRef = useRef<AudioTransport | null>(null);
   const systemCaptureRef = useRef<PcmAudioCapture | null>(null);
   const microphoneCaptureRef = useRef<PcmAudioCapture | null>(null);
-  const activeSuggestionsRef = useRef<Suggestion[]>([]);
-  const currentSuggestionGenerationRef = useRef<string | undefined>(undefined);
-  const completedSuggestionGenerationRef = useRef<string | undefined>(undefined);
-
   const releaseMeetingIfInactive = () => {
     if (activeSourcesRef.current.size > 0 || pendingSourcesRef.current.size > 0) return;
     meetingSessionIdRef.current = null;
     meetingSkillSnapshotRef.current = null;
     setMeetingSkillSnapshot(null);
+    setSuggestionLifecycle(newSuggestionSession(null));
+    setIsSuggestionHistoryExpanded(false);
   };
 
   const beginSource = (source: AudioSource): AudioStartOptions => {
@@ -79,6 +78,8 @@ export function App() {
       setContextError(undefined);
       const snapshot = freezeMeetingSkills(selectedSkillIds, skills);
       meetingSessionIdRef.current = crypto.randomUUID();
+      setSuggestionLifecycle(newSuggestionSession(meetingSessionIdRef.current));
+      setIsSuggestionHistoryExpanded(false);
       meetingSkillSnapshotRef.current = snapshot;
       setMeetingSkillSnapshot(snapshot);
     }
@@ -99,40 +100,21 @@ export function App() {
     releaseMeetingIfInactive();
   };
 
-  const handleSuggestionStarted = (generationId: string) => {
-    currentSuggestionGenerationRef.current = generationId;
-    completedSuggestionGenerationRef.current = undefined;
-    setIsSuggestionGenerating(true);
+  const handleSuggestionStarted = (sessionId: string, generationId: string) => {
+    if (sessionId !== meetingSessionIdRef.current) return;
+    setSuggestionLifecycle((state) => suggestionStarted(state, sessionId, generationId));
   };
 
-  const handleSuggestions = (generationId: string, nextSuggestions: Suggestion[]) => {
-    if (
-      generationId !== currentSuggestionGenerationRef.current
-      || completedSuggestionGenerationRef.current === generationId
-    ) {
-      return;
-    }
-
-    const previousSuggestions = activeSuggestionsRef.current;
-    if (previousSuggestions.length > 0) {
-      setSuggestionHistory((history) => [
-        { suggestions: previousSuggestions, timestamp: Date.now() },
-        ...history,
-      ].slice(0, SUGGESTION_HISTORY_LIMIT));
-    }
-    activeSuggestionsRef.current = nextSuggestions;
-    completedSuggestionGenerationRef.current = generationId;
-    setSuggestions(nextSuggestions);
-    setSuggestionError(undefined);
-    setIsSuggestionGenerating(false);
+  const handleSuggestions = (sessionId: string, generationId: string, next: Suggestion[]) => {
+    if (sessionId !== meetingSessionIdRef.current) return;
+    setSuggestionLifecycle((state) => suggestionCompleted(
+      state, sessionId, generationId, next, Date.now(),
+    ));
   };
 
-  const handleSuggestionError = (generationId: string, _message: string) => {
-    if (generationId !== currentSuggestionGenerationRef.current) return;
-
-    completedSuggestionGenerationRef.current = generationId;
-    setSuggestionError("Suggestions temporarily unavailable.");
-    setIsSuggestionGenerating(false);
+  const handleSuggestionError = (sessionId: string, generationId: string, _message: string) => {
+    if (sessionId !== meetingSessionIdRef.current) return;
+    setSuggestionLifecycle((state) => suggestionFailed(state, sessionId, generationId));
   };
 
   const handleContext = (update: ContextUpdate) => {
@@ -355,49 +337,12 @@ export function App() {
             </ol>
           )}
         </section>
-        <section className="backend-audio suggestions-panel" aria-labelledby="suggestions-title">
-          <div className="suggestions-heading">
-            <h2 id="suggestions-title">Suggestions</h2>
-            <div className="suggestion-heading-status">
-              <ActiveSkillIndicator skills={meetingSkillSnapshot?.skills ?? []} />
-              <SuggestionActivity active={isSuggestionGenerating} />
-            </div>
-          </div>
-          {suggestionError && <p className="suggestion-error" role="status">{suggestionError}</p>}
-          {suggestions.length === 0 ? (
-            <p className="capture-status">No suggestion for this moment.</p>
-          ) : (
-            <ol className="suggestion-list">
-              {suggestions.map((suggestion) => <SuggestionCard key={suggestion.id} suggestion={suggestion} />)}
-            </ol>
-          )}
-          {suggestionHistory.length > 0 && (
-            <div className="suggestion-history">
-              <button
-                aria-expanded={isSuggestionHistoryExpanded}
-                className="history-toggle"
-                onClick={() => setIsSuggestionHistoryExpanded((expanded) => !expanded)}
-                type="button"
-              >
-                History ({suggestionHistory.length}) {isSuggestionHistoryExpanded ? "▴" : "▾"}
-              </button>
-              {isSuggestionHistoryExpanded && (
-                <ol className="suggestion-history-list">
-                  {suggestionHistory.map((entry) => (
-                    <li key={`${entry.timestamp}-${entry.suggestions[0]?.id ?? "empty"}`}>
-                      <time dateTime={new Date(entry.timestamp).toISOString()}>
-                        {new Date(entry.timestamp).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}
-                      </time>
-                      <ol className="suggestion-list history-cards">
-                        {entry.suggestions.map((suggestion) => <SuggestionCard key={suggestion.id} suggestion={suggestion} />)}
-                      </ol>
-                    </li>
-                  ))}
-                </ol>
-              )}
-            </div>
-          )}
-        </section>
+        <SuggestionsPanel
+          historyExpanded={isSuggestionHistoryExpanded}
+          lifecycle={suggestionLifecycle}
+          onHistoryToggle={() => setIsSuggestionHistoryExpanded((expanded) => !expanded)}
+          skills={meetingSkillSnapshot?.skills ?? []}
+        />
         <RelevantContext error={contextError} update={contextUpdate} />
         <section className="system-audio" aria-labelledby="system-audio-title">
           <h2 id="system-audio-title">System Audio</h2>
@@ -437,54 +382,6 @@ export function App() {
       </section>}
     </main>
   );
-}
-
-function ActiveSkillIndicator({ skills }: { skills: readonly SkillSummary[] }) {
-  if (skills.length === 0) return null;
-  const names = skills.map((skill) => skill.name).join(", ");
-  const label = skills.length + " active Skill" + (skills.length === 1 ? "" : "s") + ": " + names;
-  return (
-    <span aria-label={label} className="active-skill-indicator" title={label}>
-      <span aria-hidden="true">S</span> {skills.length}
-    </span>
-  );
-}
-
-function SuggestionActivity({ active }: { active: boolean }) {
-  return (
-    <span
-      aria-label={active ? "Generating suggestions" : undefined}
-      className={active ? "suggestion-activity active" : "suggestion-activity"}
-      role={active ? "status" : undefined}
-      title={active ? "Generating suggestions" : undefined}
-    >
-      <span aria-hidden="true" />
-      <span aria-hidden="true" />
-      <span aria-hidden="true" />
-    </span>
-  );
-}
-
-function SuggestionCard({ suggestion }: { suggestion: Suggestion }) {
-  return (
-    <li className={`suggestion-card suggestion-${suggestion.kind}`}>
-      <span className="suggestion-kind">{suggestion.kind.replaceAll("_", " ")}</span>
-      <p>{suggestion.text}</p>
-      {suggestion.evidence && suggestion.evidence.length > 0 && (
-        <p className="suggestion-evidence">
-          Based on: {suggestion.evidence.length === 1
-            ? formatEvidence(suggestion.evidence[0])
-            : `${suggestion.evidence.length} sources`}
-        </p>
-      )}
-    </li>
-  );
-}
-
-function formatEvidence(evidence: NonNullable<Suggestion["evidence"]>[number]) {
-  const details = [evidence.filename, evidence.section, evidence.page_number ? `Page ${evidence.page_number}` : undefined]
-    .filter((value): value is string => Boolean(value));
-  return details.join(" · ");
 }
 
 function CaptureStatus({ state }: { state: CaptureState }) {

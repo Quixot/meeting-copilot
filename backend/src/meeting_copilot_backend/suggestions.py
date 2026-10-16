@@ -102,12 +102,14 @@ class SuggestionCoordinator:
         config: SuggestionConfig = SuggestionConfig(),
         active_skills: tuple[ActiveSkill, ...] = (),
         language: SuggestionLanguage = "en",
+        session_id: str | None = None,
     ) -> None:
         self._generator = generator
         self._emit = emit
         self._config = config
         self._active_skills = active_skills
         self._language = TypeAdapter(SuggestionLanguage).validate_python(language)
+        self._session_id = session_id
         self._utterances: deque[MeetingUtterance] = deque(maxlen=config.window_size)
         self._recent_suggestions: deque[Suggestion] = deque(maxlen=config.recent_suggestions_size)
         self._generation = 0
@@ -122,15 +124,21 @@ class SuggestionCoordinator:
         if self._task:
             self._task.cancel()
         generation = self._generation
-        logger.info("Suggestion debounce scheduled generation=%s", generation)
+        logger.info(
+            "Suggestion lifecycle session=%s generation_id=suggestion-%s state=scheduled",
+            self._session_id,
+            generation,
+        )
         self._task = asyncio.create_task(self._generate(generation, results))
 
     async def close(self) -> None:
+        self._generation += 1
         if self._task:
             self._task.cancel()
             await asyncio.gather(self._task, return_exceptions=True)
 
     async def _generate(self, generation: int, results: list[dict[str, object]]) -> None:
+        generation_id = f"suggestion-{generation}"
         try:
             await asyncio.sleep(self._config.debounce_seconds)
             logger.info(
@@ -149,11 +157,13 @@ class SuggestionCoordinator:
             )
             logger.info("SuggestionRequest constructed generation=%s", generation)
             if generation != self._generation:
+                self._log_lifecycle(generation_id, "superseded")
                 return
 
-            generation_id = f"suggestion-{generation}"
+            self._log_lifecycle(generation_id, "pending")
             await self._emit({"type": "suggestion.started", "generation_id": generation_id})
             if generation != self._generation:
+                self._log_lifecycle(generation_id, "superseded")
                 return
 
             response = await self._generator.generate(request)
@@ -168,21 +178,39 @@ class SuggestionCoordinator:
                         "suggestions": suggestion_transport_payloads(suggestions, results),
                     }
                 )
-                self._recent_suggestions.extend(suggestions)
+                if generation == self._generation:
+                    self._log_lifecycle(generation_id, "completed")
+                    self._recent_suggestions.extend(suggestions)
+                else:
+                    self._log_lifecycle(generation_id, "superseded")
+            else:
+                self._log_lifecycle(generation_id, "superseded")
         except asyncio.CancelledError:
+            self._log_lifecycle(generation_id, "superseded")
             raise
         except Exception:
-            logger.exception(
-                "Suggestion generation failed stage=generate generation=%s", generation
-            )
             if generation == self._generation:
+                logger.exception(
+                    "Suggestion generation failed stage=generate generation=%s", generation
+                )
+                self._log_lifecycle(generation_id, "failed")
                 await self._emit(
                     {
                         "type": "suggestion.error",
-                        "generation_id": f"suggestion-{generation}",
+                        "generation_id": generation_id,
                         "message": "Suggestions are unavailable.",
                     }
                 )
+            else:
+                self._log_lifecycle(generation_id, "superseded")
+
+    def _log_lifecycle(self, generation_id: str, state: str) -> None:
+        logger.info(
+            "Suggestion lifecycle session=%s generation_id=%s state=%s",
+            self._session_id,
+            generation_id,
+            state,
+        )
 
 
 def suggestion_transport_payloads(

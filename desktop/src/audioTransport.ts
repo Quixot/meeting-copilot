@@ -39,9 +39,9 @@ export type AudioTransportCallbacks = {
   onTranscriptionError: (message: string) => void;
   onContext: (update: ContextUpdate) => void;
   onContextError: (message: string) => void;
-  onSuggestionStarted: (generationId: string) => void;
-  onSuggestions: (generationId: string, suggestions: Suggestion[]) => void;
-  onSuggestionError: (generationId: string, message: string) => void;
+  onSuggestionStarted: (sessionId: string, generationId: string) => void;
+  onSuggestions: (sessionId: string, generationId: string, suggestions: Suggestion[]) => void;
+  onSuggestionError: (sessionId: string, generationId: string, message: string) => void;
 };
 
 const streamFormat = { sample_rate: 16_000, channels: 1, sample_format: "s16le" };
@@ -122,7 +122,7 @@ export class AudioTransport {
           return;
         }
         if (message.type === "suggestion.started" && typeof message.generation_id === "string") {
-          this.callbacks.onSuggestionStarted(message.generation_id);
+          this.callbacks.onSuggestionStarted(options.meetingSessionId, message.generation_id);
           return;
         }
         if (
@@ -130,11 +130,14 @@ export class AudioTransport {
           && typeof message.generation_id === "string"
           && Array.isArray(message.suggestions)
         ) {
-          this.callbacks.onSuggestions(message.generation_id, message.suggestions as Suggestion[]);
+          this.callbacks.onSuggestions(
+            options.meetingSessionId, message.generation_id, message.suggestions as Suggestion[],
+          );
           return;
         }
         if (message.type === "suggestion.error" && typeof message.generation_id === "string") {
           this.callbacks.onSuggestionError(
+            options.meetingSessionId,
             message.generation_id,
             typeof message.message === "string" ? message.message : "Suggestions are unavailable.",
           );

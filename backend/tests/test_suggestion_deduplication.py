@@ -1,4 +1,5 @@
 import asyncio
+import logging
 
 import pytest
 
@@ -233,6 +234,131 @@ async def test_coordinator_error_has_matching_generation_id() -> None:
 
     assert [event["type"] for event in events] == ["suggestion.started", "suggestion.error"]
     assert events[0]["generation_id"] == events[1]["generation_id"]
+
+
+@pytest.mark.anyio
+async def test_sequential_generations_have_distinct_ids_and_terminal_events() -> None:
+    first = Suggestion(kind="question", text="Who owns this change?")
+    second = Suggestion(kind="question", text="When will it land?")
+    generator = SequenceGenerator(
+        [SuggestionResponse(suggestions=[first]), SuggestionResponse(suggestions=[second])]
+    )
+    events: list[dict[str, object]] = []
+
+    async def emit(event: dict[str, object]) -> None:
+        events.append(event)
+
+    coordinator = SuggestionCoordinator(generator, emit, SuggestionConfig(debounce_seconds=0))
+    coordinator.add_utterance("system", "We need to assign the implementation and release date.")
+    for _ in range(2):
+        coordinator.context_updated([])
+        assert coordinator._task is not None
+        await coordinator._task
+
+    assert [event["type"] for event in events] == [
+        "suggestion.started",
+        "suggestion.updated",
+        "suggestion.started",
+        "suggestion.updated",
+    ]
+    assert [event["generation_id"] for event in events] == [
+        "suggestion-1",
+        "suggestion-1",
+        "suggestion-2",
+        "suggestion-2",
+    ]
+    assert events[1]["suggestions"] == [first.model_dump(mode="json")]
+    assert events[3]["suggestions"] == [second.model_dump(mode="json")]
+
+
+@pytest.mark.anyio
+async def test_stale_provider_failure_cannot_replace_newer_success(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    class SlowFailure:
+        def __init__(self) -> None:
+            self.started = asyncio.Event()
+            self.release = asyncio.Event()
+            self.calls = 0
+
+        async def generate(self, _request: SuggestionRequest) -> SuggestionResponse:
+            self.calls += 1
+            if self.calls == 1:
+                self.started.set()
+                try:
+                    await self.release.wait()
+                except asyncio.CancelledError:
+                    await self.release.wait()
+                raise RuntimeError("old provider failed")
+            return SuggestionResponse(
+                suggestions=[Suggestion(kind="question", text="New generation succeeded.")]
+            )
+
+    generator = SlowFailure()
+    events: list[dict[str, object]] = []
+
+    async def emit(event: dict[str, object]) -> None:
+        events.append(event)
+
+    coordinator = SuggestionCoordinator(
+        generator, emit, SuggestionConfig(debounce_seconds=0), session_id="session-a"
+    )
+    coordinator.add_utterance("system", "We need a new implementation decision.")
+    logger = logging.getLogger("meeting_copilot_backend.suggestions")
+    logger.addHandler(caplog.handler)
+    try:
+        with caplog.at_level("INFO", logger="meeting_copilot_backend.suggestions"):
+            coordinator.context_updated([])
+            assert coordinator._task is not None
+            old_task = coordinator._task
+            await asyncio.wait_for(generator.started.wait(), timeout=1)
+            coordinator.context_updated([])
+            assert coordinator._task is not None
+            await coordinator._task
+            generator.release.set()
+            await old_task
+    finally:
+        logger.removeHandler(caplog.handler)
+
+    assert [event["type"] for event in events] == [
+        "suggestion.started",
+        "suggestion.started",
+        "suggestion.updated",
+    ]
+    assert events[-1]["generation_id"] == "suggestion-2"
+    assert "session=session-a generation_id=suggestion-1 state=superseded" in caplog.text
+    assert "session=session-a generation_id=suggestion-2 state=completed" in caplog.text
+
+
+@pytest.mark.anyio
+async def test_close_invalidates_cancellation_resistant_generation() -> None:
+    started = asyncio.Event()
+    release = asyncio.Event()
+    events: list[dict[str, object]] = []
+
+    class SlowGenerator:
+        async def generate(self, _request: SuggestionRequest) -> SuggestionResponse:
+            started.set()
+            try:
+                await release.wait()
+            except asyncio.CancelledError:
+                await release.wait()
+            return SuggestionResponse(
+                suggestions=[Suggestion(kind="question", text="Late result.")]
+            )
+
+    async def emit(event: dict[str, object]) -> None:
+        events.append(event)
+
+    coordinator = SuggestionCoordinator(SlowGenerator(), emit, SuggestionConfig(debounce_seconds=0))
+    coordinator.add_utterance("system", "We need to review this later.")
+    coordinator.context_updated([])
+    await asyncio.wait_for(started.wait(), timeout=1)
+    closing = asyncio.create_task(coordinator.close())
+    await asyncio.sleep(0)
+    release.set()
+    await closing
+    assert [event["type"] for event in events] == ["suggestion.started"]
 
 
 @pytest.mark.anyio

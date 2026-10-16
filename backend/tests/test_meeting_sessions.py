@@ -53,6 +53,41 @@ async def test_session_retriever_receives_optional_repair_provider_and_timeout()
     await registry.deactivate(session_id, "microphone", connection)
 
 
+async def test_suggestion_delivery_stays_with_its_meeting_session() -> None:
+    registry = MeetingSessionRegistry(object())
+    first_id = str(uuid4())
+    second_id = str(uuid4())
+    first_connection = object()
+    second_connection = object()
+    first_events: list[dict[str, object]] = []
+    second_events: list[dict[str, object]] = []
+
+    async def emit_first(event: dict[str, object]) -> None:
+        first_events.append(event)
+
+    async def emit_second(event: dict[str, object]) -> None:
+        second_events.append(event)
+
+    registry.activate(first_id, "microphone", first_connection, emit_first)
+    registry.activate(second_id, "microphone", second_connection, emit_second)
+    assert registry._sessions[first_id].suggestions._session_id == first_id
+    assert registry._sessions[second_id].suggestions._session_id == second_id
+
+    first_event = {"type": "suggestion.started", "generation_id": "suggestion-1"}
+    second_event = {
+        "type": "suggestion.updated",
+        "generation_id": "suggestion-1",
+        "suggestions": [],
+    }
+    await registry._emit(first_id, first_event)
+    await registry._emit(second_id, second_event)
+    assert first_events == [first_event]
+    assert second_events == [second_event]
+
+    await registry.deactivate(first_id, "microphone", first_connection)
+    await registry.deactivate(second_id, "microphone", second_connection)
+
+
 async def activate(
     registry: MeetingSessionRegistry,
     session_id: str,

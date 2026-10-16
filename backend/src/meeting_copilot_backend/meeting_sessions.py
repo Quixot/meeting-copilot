@@ -112,6 +112,7 @@ class MeetingSessionRegistry:
                 lambda event: self._emit(session_id, event),
                 active_skills=active_skills,
                 language=self._language,
+                session_id=session_id,
             ),
             active_skills=active_skills,
             active_skill_ids=active_skill_ids,
