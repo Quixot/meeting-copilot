@@ -479,3 +479,15 @@ STT_PROFILE=cuda ./scripts/run-backend-gpu.sh -- \
 ```
 
 Optionally repeat the second command for captures `000001` and `000002`. The replay prints the resolved STT configuration, hotwords, hypothesis, diagnostics, and latency. Its `--hotwords` option is explicit and separate from the local-HQ live pilot; neither uses an `initial_prompt`. Retain the terminal output for the baseline and hotword replay, the Silero per-file report, and the captured-file names. Share WAV files only through an appropriate private channel and with participant consent.
+
+
+M14B.1 GPT-OSS:
+- effective required repairs: 4/6
+- preservation: 11/11
+- wrong semantic changes: 0
+- unsupported additions: 0
+- unsafe proposals blocked: 1
+- provider proposal remains imperfect
+- self-reported confidence is not a safety signal
+
+
