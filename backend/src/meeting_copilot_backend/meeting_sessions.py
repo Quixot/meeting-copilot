@@ -14,6 +14,13 @@ from meeting_copilot_backend.context_retrieval import (
     ContextRetrievalConfig,
     MeetingContextRetriever,
 )
+from meeting_copilot_backend.meeting_artifact_provider import create_meeting_artifact_provider
+from meeting_copilot_backend.meeting_artifacts import (
+    ArtifactConfig,
+    ArtifactUtterance,
+    MeetingArtifactCoordinator,
+    MeetingArtifactProvider,
+)
 from meeting_copilot_backend.relevance import RelevanceService
 from meeting_copilot_backend.retrieval import RetrievalService
 from meeting_copilot_backend.skills import MAX_ACTIVE_SKILLS, ActiveSkill
@@ -29,7 +36,9 @@ Emitter = Callable[[dict[str, object]], Awaitable[None]]
 class MeetingSessionState:
     retriever: MeetingContextRetriever
     suggestions: SuggestionCoordinator
+    artifacts: MeetingArtifactCoordinator
     connections: dict[int, tuple[str, Emitter]] = field(default_factory=dict)
+    accepted_utterances: list[ArtifactUtterance] = field(default_factory=list)
     active_skills: tuple[ActiveSkill, ...] = ()
     active_skill_ids: tuple[str, ...] = ()
     language: SuggestionLanguage = "en"
@@ -44,12 +53,16 @@ class MeetingSessionRegistry:
         repair: TranscriptRepairProvider | None = None,
         repair_timeout_seconds: float = 20.0,
         context_config: ContextRetrievalConfig = ContextRetrievalConfig(),
+        artifact_provider: MeetingArtifactProvider | None = None,
+        artifact_config: ArtifactConfig | None = None,
     ) -> None:
         self._retrieval = retrieval
         self._relevance = relevance
         self._repair = repair
         self._repair_timeout_seconds = repair_timeout_seconds
         self._context_config = context_config
+        self._artifact_provider = artifact_provider or create_meeting_artifact_provider()
+        self._artifact_config = artifact_config or ArtifactConfig.from_environment()
         self._language = TypeAdapter(SuggestionLanguage).validate_python(language)
         self._sessions: dict[str, MeetingSessionState] = {}
         self._activation_lock = asyncio.Lock()
@@ -114,6 +127,7 @@ class MeetingSessionRegistry:
                 language=self._language,
                 session_id=session_id,
             ),
+            MeetingArtifactCoordinator(self._artifact_provider, self._artifact_config),
             active_skills=active_skills,
             active_skill_ids=active_skill_ids,
             language=self._language,
@@ -125,25 +139,37 @@ class MeetingSessionRegistry:
         return state
 
     async def deactivate(
-        self, session_id: str | None, source: str | None, connection: object | None
-    ) -> None:
+        self,
+        session_id: str | None,
+        source: str | None,
+        connection: object | None,
+        *,
+        finalize: bool = False,
+    ) -> bool:
         if (
             not session_id
             or connection is None
             or (state := self._sessions.get(session_id)) is None
         ):
-            return
-        state.connections.pop(id(connection), None)
+            return False
+        detached = state.connections.pop(id(connection), None)
+        if detached is None:
+            return False
         logger.debug("Detached %s from %s (%s active)", source, session_id, len(state.connections))
         if not state.connections:
             self._sessions.pop(session_id, None)
             await state.retriever.close()
             await state.suggestions.close()
+            if finalize:
+                await state.artifacts.complete(session_id, state.accepted_utterances, detached[1])
             logger.debug("Removed meeting session %s", session_id)
+            return finalize
+        return False
 
     def add_utterance(self, session_id: str | None, source: str, text: str) -> None:
         if session_id and (state := self._sessions.get(session_id)) is not None:
             state.suggestions.add_utterance(source, text)
+            state.accepted_utterances.append(ArtifactUtterance(source=source, text=text))
 
     async def _emit(self, session_id: str, event: dict[str, object]) -> None:
         if (

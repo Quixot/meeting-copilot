@@ -24,6 +24,12 @@ export type Suggestion = {
   evidence_chunk_ids: string[];
   evidence?: SuggestionEvidence[];
 };
+export type MeetingArtifact = {
+  summary: string;
+  decisions: { text: string }[];
+  action_items: { text: string; owner: string | null; due: string | null }[];
+  unresolved_questions: { text: string }[];
+};
 
 export type AudioStartOptions = {
   meetingSessionId: string;
@@ -42,6 +48,9 @@ export type AudioTransportCallbacks = {
   onSuggestionStarted: (sessionId: string, generationId: string) => void;
   onSuggestions: (sessionId: string, generationId: string, suggestions: Suggestion[]) => void;
   onSuggestionError: (sessionId: string, generationId: string, message: string) => void;
+  onArtifactStarted: (sessionId: string) => void;
+  onArtifactUpdated: (sessionId: string, artifact: MeetingArtifact) => void;
+  onArtifactError: (sessionId: string, message: string) => void;
 };
 
 const streamFormat = { sample_rate: 16_000, channels: 1, sample_format: "s16le" };
@@ -52,6 +61,9 @@ export class AudioTransport {
   private readonly source: AudioSource;
   private socket: WebSocket | undefined;
   private startTimeout: number | undefined;
+  private stopTimeout: number | undefined;
+  private stopping = false;
+  private meetingSessionId: string | null = null;
 
   constructor(source: AudioSource, callbacks: AudioTransportCallbacks) {
     this.source = source;
@@ -59,7 +71,8 @@ export class AudioTransport {
   }
 
   start(url: string, options: AudioStartOptions): Promise<void> {
-    this.stop();
+    this.stop(false);
+    this.meetingSessionId = options.meetingSessionId;
     return new Promise((resolve, reject) => {
       const socket = new WebSocket(url);
       let startSettled = false;
@@ -113,6 +126,29 @@ export class AudioTransport {
           return;
         }
         if (!isRecord(message) || typeof message.type !== "string") return;
+        if (this.stopping && (message.type.startsWith("suggestion.") || message.type.startsWith("context."))) return;
+        if (message.session_id === options.meetingSessionId) {
+          if (message.type === "meeting.artifact.started") {
+            this.callbacks.onArtifactStarted(options.meetingSessionId);
+            return;
+          }
+          if (message.type === "meeting.artifact.updated") {
+            const artifact = parseMeetingArtifact(message.artifact);
+            if (artifact) this.callbacks.onArtifactUpdated(options.meetingSessionId, artifact);
+            return;
+          }
+          if (message.type === "meeting.artifact.error") {
+            this.callbacks.onArtifactError(
+              options.meetingSessionId,
+              typeof message.message === "string" ? message.message : "Meeting summary is unavailable.",
+            );
+            return;
+          }
+          if (message.type === "audio.stop.completed") {
+            this.stop(false);
+            return;
+          }
+        }
         if (message.type === "audio.error") {
           failActiveStream(
             typeof message.message === "string"
@@ -185,6 +221,12 @@ export class AudioTransport {
         if (socket !== this.socket) return;
         this.socket = undefined;
         this.clearStartTimeout();
+        this.clearStopTimeout();
+        if (this.stopping) {
+          this.stopping = false;
+          this.callbacks.onArtifactError(options.meetingSessionId, "Meeting summary is unavailable.");
+          return;
+        }
         if (!startSettled) {
           failStart("The backend closed the audio stream before it started.");
           return;
@@ -201,12 +243,28 @@ export class AudioTransport {
     if (this.socket?.readyState === WebSocket.OPEN) this.socket.send(frame);
   }
 
-  stop(): void {
+  stop(graceful = true): void {
     this.clearStartTimeout();
     const socket = this.socket;
-    this.socket = undefined;
-    if (socket?.readyState === WebSocket.OPEN) socket.send(JSON.stringify({ type: "audio.stop" }));
-    socket?.close();
+    if (graceful && socket?.readyState === WebSocket.OPEN) {
+      if (!this.stopping) {
+        this.stopping = true;
+        socket.send(JSON.stringify({ type: "audio.stop" }));
+        this.stopTimeout = window.setTimeout(() => {
+          if (this.socket !== socket) return;
+          if (this.meetingSessionId) {
+            this.callbacks.onArtifactError(this.meetingSessionId, "Meeting summary is unavailable.");
+          }
+          this.stop(false);
+        }, 120_000);
+      }
+    } else {
+      this.socket = undefined;
+      this.stopping = false;
+      this.meetingSessionId = null;
+      this.clearStopTimeout();
+      socket?.close();
+    }
     this.callbacks.onLevel(0);
     this.callbacks.onSpeechState(false);
     this.callbacks.onState("not-streaming");
@@ -218,6 +276,25 @@ export class AudioTransport {
       this.startTimeout = undefined;
     }
   }
+
+  private clearStopTimeout(): void {
+    if (this.stopTimeout !== undefined) {
+      window.clearTimeout(this.stopTimeout);
+      this.stopTimeout = undefined;
+    }
+  }
+}
+
+function parseMeetingArtifact(value: unknown): MeetingArtifact | null {
+  if (!isRecord(value) || typeof value.summary !== "string"
+    || !Array.isArray(value.decisions) || !Array.isArray(value.action_items)
+    || !Array.isArray(value.unresolved_questions)
+    || !value.decisions.every((item) => isRecord(item) && typeof item.text === "string")
+    || !value.unresolved_questions.every((item) => isRecord(item) && typeof item.text === "string")
+    || !value.action_items.every((item) => isRecord(item) && typeof item.text === "string"
+      && (item.owner === null || typeof item.owner === "string")
+      && (item.due === null || typeof item.due === "string"))) return null;
+  return value as MeetingArtifact;
 }
 
 export function parseContextUpdate(message: Record<string, unknown>): ContextUpdate {
