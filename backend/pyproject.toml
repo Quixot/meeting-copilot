@@ -43,6 +43,7 @@ meeting-copilot-retrieval-query-eval = "meeting_copilot_backend.retrieval_query_
 meeting-copilot-relevance-calibration = "meeting_copilot_backend.relevance_calibration:main"
 meeting-copilot-relevance-bakeoff = "meeting_copilot_backend.relevance_bakeoff:main"
 meeting-copilot-meeting-search-eval = "meeting_copilot_backend.meeting_search_eval:main"
+meeting-copilot-meeting-search-abstention-eval = "meeting_copilot_backend.meeting_search_m19b1_eval:main"
 
 [dependency-groups]
 dev = [

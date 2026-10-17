@@ -90,3 +90,63 @@ RRF brought no Top-3 improvement over semantic retrieval on any query in this se
 **Decision: MIXED.** Answerable ranking improved materially, including paraphrases and Russian morphology, but no-answer safety regressed from 6/6 to 0/6. Keep the production PostgreSQL lexical search and Meeting History UI unchanged. Do not productionize M19C semantic or hybrid search from this result alone. A future candidate needs a separately calibrated and then held-out validated no-answer policy and better disambiguation of overlapping meetings. The synthetic corpus and shared project vocabulary also limit generalization to real meeting history.
 
 The M19B run inserted 32 `m19b-eval-` meeting rows with their utterances and artifacts into the explicit `_test` database and deleted them in `finally`; a post-run count found zero meeting rows. It created no schema or production meeting vectors and did not mutate the normal development database or KB data.
+
+## M19B.1 abstention calibration and blind validation
+
+M19B's answerable semantic ranking was strong, but it returned results for all six no-answer queries. Those M19B scores were already observed and were **not used** to choose M19B.1 parameters. Production search remains lexical.
+
+### Development selection before the blind run
+
+Development calibration used the observed M19A corpus (24 meetings, 34 answerable and four no-answer queries) plus 16 newly labeled topical hard negatives: 54 queries in total, with 20 no-answer cases. The [local development report](../backend/reports/m19b1_development_calibration.json) records per-query scores and a fixed-grid bake-off. Top-1 cosine distributions were:
+
+| Development distribution | Answerable, n=34 | No-answer, n=20 |
+| --- | ---: | ---: |
+| Minimum | 0.814 | 0.792 |
+| Median | 0.881 | 0.826 |
+| 90th percentile | 0.903 | 0.858 |
+| Maximum | 0.937 | 0.862 |
+| Top-1 minus Top-2 median | 0.0346 | 0.0141 |
+| Margin range | 0.00036–0.0847 | 0.00007–0.0719 |
+
+Candidate A accepted the top meeting when its best chunk cosine was at least a fixed threshold. Candidate B required **both** that threshold and a minimum Top-1/Top-2 meeting margin. At threshold 0.84, A abstained on 50% of no-answer queries and falsely abstained on 9% of answerable queries. At 0.86, A abstained on 90% of no-answer queries but falsely abstained on 26% of answerable queries. Adding a 0.01 margin at 0.86 kept no-answer abstention at 90% and increased false abstention to 38%; larger margins were worse. A 0.88 threshold abstained on all no-answer queries but falsely abstained on 47% of answerable queries. The development data already showed serious EN/RU asymmetry at 0.86: EN false abstention 43%, RU 0%. The safety-first selection was therefore a cautious test candidate, not a production recommendation. The optional BGE cross-encoder was not evaluated: it would add a second model and threshold, while the simple-gate tradeoff was already poor and prior KB evaluation had multilingual false negatives.
+
+The selected policy was frozen **before creating the new blind corpus**: `top1 best-chunk cosine >= 0.86`, no margin, Top-10 chunk-to-meeting collapse unchanged. [Policy metadata](../backend/src/meeting_copilot_backend/meeting_search_abstention_policy.json) has SHA-256 `d053c02e48c07be7572493b786f409a1e861bfa8c1f731728fd213e90043f0c0`. The gate either returns the original semantic meeting ranking or abstains; it never reorders meetings. A single candidate needs only the absolute threshold. Cosine similarity is a ranking signal, **not a confidence probability**, and is not exposed to users.
+
+### New frozen blind set and result
+
+The [new blind fixture](../backend/src/meeting_copilot_backend/meeting_search_m19b1_data.py) contains 30 synthetic meetings (15 EN, 15 RU) and 54 queries (27 EN, 27 RU): 34 answerable and 20 no-answer, including 16 hard negatives that ask for unsupported facts about discussed topics. It has no exact utterance or query overlap with M19A or M19B. The [freeze manifest](../backend/src/meeting_copilot_backend/meeting_search_m19b1_manifest.json) records dataset SHA-256 `eba634274bfa0f1870678451312e9122c41328400549b0551b961d8a04b6f9b1` and the already frozen policy SHA. The dataset was validated and frozen before the single lexical, ungated E5, and gated E5 run. No parameters were changed after the run. The [local blind report](../backend/reports/m19b1_abstention_validation.json) includes every ranking, best chunk, gate decision, failure label, and latency component. A post-run diagnostic-only correction changed lexical failure labels from semantic terms to lexical terms; rankings, gate decisions, and metrics were untouched.
+
+| Blind metric | Lexical | Ungated E5 | Frozen gated E5 |
+| --- | ---: | ---: | ---: |
+| Answerable Hit@1 | 0.294 | 0.882 | 0.441 |
+| Answerable Hit@3 | 0.294 | 0.971 | 0.441 |
+| Answerable MRR | 0.294 | 0.926 | 0.441 |
+| Answerable accepted-result rate | 0.294 | 1.000 | 0.441 |
+| Answerable false-abstention rate | n/a (lexical miss rate 0.706) | 0.000 | 0.559 |
+| No-answer abstention | 1.000 | 0.000 | 0.900 |
+| No-answer false-positive rate | 0.000 | 1.000 | 0.100 |
+| Mean query latency | 22.1 ms | 12.1 ms | 12.1 ms |
+
+EN/RU Hit@1 was 0.294/0.294 for lexical, 0.882/0.882 for ungated E5, and 0.412/0.471 for gated E5. Gated false abstention was 0.588 EN and 0.529 RU; no-answer abstention was 0.900 in both languages. Mean E5 components were 10.1 ms query embedding and 2.0 ms in-process ranking; the gate added 0.005 ms. The 141-vector corpus averaged 4.7 chunks per meeting; index embedding including first model load took 8.9 seconds and is excluded from query latency. These are local development timings.
+
+| Answerable category | N | Lexical Hit@1 | Ungated Hit@1 | Gated Hit@1 | Gated false abstention |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Exact lexical | 4 | 1.00 | 1.00 | 0.75 | 0.25 |
+| Paraphrase | 4 | 0.00 | 0.50 | 0.00 | 1.00 |
+| Morphology | 2 | 0.00 | 1.00 | 0.00 | 1.00 |
+| Cross-language | 2 | 0.00 | 0.00 | 0.00 | 1.00 |
+| Transcript-only | 4 | 0.00 | 1.00 | 0.50 | 0.50 |
+| Artifact summary | 2 | 1.00 | 1.00 | 1.00 | 0.00 |
+| Decision | 4 | 0.00 | 1.00 | 0.00 | 1.00 |
+| Action item | 4 | 0.00 | 1.00 | 0.25 | 0.75 |
+| Owner / due | 2 | 1.00 | 1.00 | 1.00 | 0.00 |
+| Unresolved question | 2 | 1.00 | 1.00 | 1.00 | 0.00 |
+| Overlapping topic | 4 | 0.00 | 1.00 | 0.75 | 0.25 |
+
+The gate falsely abstained on **19 answerable queries**: T01 (exact); T05–T08 (paraphrase, including T06/T07 where ungated rank was 2); T09–T10 (morphology); T11–T12 (cross-language, with T12 absent from Top-10); T13 and T16 (transcript-only); T19–T22 (all decisions); T24–T26 (actions); and T31 (overlapping topic). Eighteen of these had the correct meeting at semantic Top-1 or Top-2. This is a relevance-gate false-negative problem on top of the separate T06/T07/T11/T12 ranking misses.
+
+Two hard negatives passed the gate. **T38** asked where MinIO archives were made public; the top B04 chunk merely said the archive contains documents from several departments, without approving public access. **T49** asked when flags became enabled automatically; B17's top chunk says flags *currently* activate automatically after deployment. This label is questionable because the transcript does support automatic activation, though it gives no date and the decision later requires manual approval. It is recorded as a possible **annotation issue**. The frozen label, report, and 18/20 official abstention figure remain unchanged; there was no edit or rerun. All four unrelated no-answer cases abstained; the topical hard negatives were 14/16.
+
+**Decision: NO-GO for this simple semantic gate.** It meets the nominal 0.90 abstention target but loses too much answerable retrieval: Hit@1 falls below the 0.80 criterion, with 55.9% false abstention and severe category failures. Keep production PostgreSQL lexical search and desktop behavior unchanged. Neither the frozen threshold nor BGE should be promoted from this evidence. A future design needs separate development and blind validation with fact-level support for hard negatives; the current cosine threshold cannot reliably distinguish topical similarity from a supported decision or action.
+
+M19B.1 created no schema and no production meeting vectors. Its one blind run inserted 30 `m19b1-eval-` meetings with utterances and artifacts into the explicit `meeting_copilot_test` database, then deleted the prefixed rows and cascades in `finally`. It did not mutate normal development or KB data.

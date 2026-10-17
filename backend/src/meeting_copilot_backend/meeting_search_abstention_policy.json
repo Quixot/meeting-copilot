@@ -1,0 +1,13 @@
+{
+  "version": "m19b1-abstention-v1",
+  "model_id": "intfloat/multilingual-e5-small",
+  "vector_space_id": "0dedae03e5ccc557e18d04a833927926460f2e0d6a8b45eaaa7befe241585271",
+  "representation": "chunked",
+  "top_k": 10,
+  "gate": "top_meeting_best_chunk_cosine",
+  "rule": "top1_score >= top1_threshold",
+  "top1_threshold": 0.86,
+  "minimum_margin": null,
+  "calibration_source": "M19A development corpus plus 16 hard-negative development queries",
+  "policy_sha256": "d053c02e48c07be7572493b786f409a1e861bfa8c1f731728fd213e90043f0c0"
+}

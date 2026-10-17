@@ -1,0 +1,13 @@
+{
+  "version": "m19b1-blind-v1",
+  "frozen_at_utc": "2026-10-17",
+  "meeting_count": 30,
+  "query_count": 54,
+  "answerable_count": 34,
+  "no_answer_count": 20,
+  "hard_negative_count": 16,
+  "dataset_sha256": "eba634274bfa0f1870678451312e9122c41328400549b0551b961d8a04b6f9b1",
+  "source_sha256": "5dd85c61cb4e04303ffb9d890e2c90a481c7eb046232c03e9b51319c2f6e5418",
+  "frozen_policy_sha256": "d053c02e48c07be7572493b786f409a1e861bfa8c1f731728fd213e90043f0c0",
+  "notes": "15 EN and 15 RU meetings; 27 EN and 27 RU queries. No exact M19A/M19B query or utterance overlap. Frozen after policy selection and before blind retrieval."
+}
