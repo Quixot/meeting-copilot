@@ -3,13 +3,15 @@
 from __future__ import annotations
 
 import logging
+import re
 from dataclasses import dataclass
 from datetime import datetime
+from time import perf_counter
 from typing import Literal
 from uuid import UUID, uuid4
 
 from pydantic import BaseModel, Field
-from sqlalchemy import select, update
+from sqlalchemy import func, select, text, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from sqlalchemy.orm import selectinload
@@ -31,6 +33,10 @@ class MeetingSummary(BaseModel):
     ended_at: datetime
     title: str
     artifact_status: ArtifactStatus
+
+
+class MeetingSearchResult(MeetingSummary):
+    summary_preview: str | None = None
 
 
 class MeetingTranscriptEntry(BaseModel):
@@ -64,6 +70,84 @@ def meeting_summary(meeting: Meeting) -> MeetingSummary:
         title=display_title(meeting),
         artifact_status=meeting.artifact_status,
     )
+
+
+_QUERY_STOPWORDS = frozenset(
+    {
+        "a",
+        "about",
+        "an",
+        "and",
+        "any",
+        "are",
+        "decide",
+        "decided",
+        "decision",
+        "decisions",
+        "did",
+        "do",
+        "does",
+        "due",
+        "find",
+        "for",
+        "had",
+        "has",
+        "have",
+        "in",
+        "is",
+        "me",
+        "meeting",
+        "meetings",
+        "of",
+        "on",
+        "or",
+        "question",
+        "questions",
+        "show",
+        "something",
+        "the",
+        "there",
+        "to",
+        "unresolved",
+        "was",
+        "we",
+        "were",
+        "what",
+        "where",
+        "with",
+        "о",
+        "об",
+        "про",
+        "в",
+        "на",
+        "и",
+        "или",
+        "что",
+        "мы",
+        "где",
+        "когда",
+        "был",
+        "была",
+        "были",
+        "есть",
+        "найди",
+        "покажи",
+        "встреча",
+        "встречу",
+    }
+)
+
+
+def normalize_search_query(query: str) -> str:
+    """Keep ordinary EN/RU words and remove only common question scaffolding."""
+    if not query.strip():
+        raise ValueError("Search query must not be blank.")
+    tokens = [
+        token.casefold()
+        for token in re.findall(r"\w+", query, flags=re.UNICODE)
+        if token.casefold() not in _QUERY_STOPWORDS
+    ]
+    return " ".join(tokens)
 
 
 class MeetingHistoryRepository:
@@ -104,6 +188,12 @@ class MeetingHistoryRepository:
                     )
                     for index, item in enumerate(utterances)
                 )
+                await session.flush()
+                await session.execute(
+                    update(Meeting)
+                    .where(Meeting.id == meeting_id)
+                    .values(search_vector=func.meeting_search_document(meeting_id))
+                )
                 created = True
             else:
                 meeting_id = await session.scalar(
@@ -142,6 +232,12 @@ class MeetingHistoryRepository:
                     **artifact.model_dump(mode="json"),
                 )
             )
+            await session.flush()
+            await session.execute(
+                update(Meeting)
+                .where(Meeting.id == meeting_id)
+                .values(search_vector=func.meeting_search_document(meeting_id))
+            )
         logger.info(
             "Meeting artifact persisted session_id=%s meeting_id=%s artifact_status=ready",
             session_id,
@@ -179,6 +275,40 @@ class MeetingHistoryRepository:
             "Meeting history fetched count=%s limit=%s offset=%s", len(meetings), limit, offset
         )
         return [meeting_summary(meeting) for meeting in meetings]
+
+    async def search_meetings(
+        self, query: str, limit: int, offset: int
+    ) -> list[MeetingSearchResult]:
+        normalized = normalize_search_query(query)
+        if not normalized:
+            return []
+        tsquery = func.plainto_tsquery(text("'simple'::regconfig"), normalized)
+        rank = func.ts_rank_cd(Meeting.search_vector, tsquery)
+        started = perf_counter()
+        async with self._sessions() as session:
+            rows = (
+                await session.execute(
+                    select(Meeting, PersistedMeetingArtifact.summary)
+                    .outerjoin(PersistedMeetingArtifact)
+                    .where(Meeting.search_vector.op("@@")(tsquery))
+                    .order_by(rank.desc(), Meeting.ended_at.desc(), Meeting.id.desc())
+                    .limit(limit)
+                    .offset(offset)
+                )
+            ).all()
+        logger.info(
+            "Meeting search results=%s query_terms=%s elapsed_ms=%.2f",
+            len(rows),
+            len(normalized.split()),
+            (perf_counter() - started) * 1000,
+        )
+        return [
+            MeetingSearchResult(
+                **meeting_summary(meeting).model_dump(),
+                summary_preview=" ".join(summary.split())[:180] if summary else None,
+            )
+            for meeting, summary in rows
+        ]
 
     async def get_meeting(self, meeting_id: UUID) -> MeetingDetail | None:
         async with self._sessions() as session:

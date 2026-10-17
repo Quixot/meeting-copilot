@@ -374,6 +374,16 @@ button:disabled {
   margin-top: 1rem;
 }
 
+.meeting-history > label {
+  display: block;
+  margin: 1rem 0 0.3rem;
+}
+
+.meeting-history > input[type="search"] {
+  width: min(100%, 30rem);
+  margin-right: 0.75rem;
+}
+
 .meeting-history-list {
   list-style: none;
   padding: 0;

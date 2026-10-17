@@ -1,0 +1,22 @@
+ backend/alembic/env.py                                   |   1 [32m+[m
+ backend/alembic/versions/0003_meeting_history.py         |  72 [32m+++++++++[m
+ backend/src/meeting_copilot_backend/main.py              |  36 [32m++++[m[31m-[m
+ backend/src/meeting_copilot_backend/meeting_artifacts.py |  15 [32m+[m[31m-[m
+ backend/src/meeting_copilot_backend/meeting_history.py   | 213 [32m+++++++++++++++++++++++++[m
+ backend/src/meeting_copilot_backend/meeting_models.py    |  81 [32m++++++++++[m
+ backend/src/meeting_copilot_backend/meeting_sessions.py  |  32 [32m+++[m[31m-[m
+ backend/tests/test_meeting_artifacts.py                  | 472 [32m+++++++++++++++++++++++++++++++++++++++++++++++++++++++[m
+ backend/tests/test_meeting_history.py                    | 198 [32m+++++++++++++++++++++++[m
+ backend/tests/test_meeting_history_sessions.py           | 181 [32m+++++++++++++++++++++[m
+ desktop/package.json                                     |   2 [32m+[m
+ desktop/scripts/verify-context-provenance.mjs            |   4 [32m+[m[31m-[m
+ desktop/scripts/verify-meeting-artifact.mjs              | 139 [32m++++++++++++++++[m
+ desktop/scripts/verify-meeting-history.mjs               | 106 [32m+++++++++++++[m
+ desktop/scripts/verify-suggestion-lifecycle.mjs          |   4 [32m+[m[31m-[m
+ desktop/src/App.tsx                                      |  41 [32m++++[m[31m-[m
+ desktop/src/MeetingHistoryView.tsx                       | 119 [32m++++++++++++++[m
+ desktop/src/audioTransport.ts                            |   2 [32m+[m
+ desktop/src/meetingHistoryApi.ts                         |  35 [32m+++++[m
+ desktop/src/styles.css                                   |  56 [32m+++++++[m
+ docs/meeting_history.md                                  |  11 [32m++[m
+ 21 files changed, 1804 insertions(+), 16 deletions(-)

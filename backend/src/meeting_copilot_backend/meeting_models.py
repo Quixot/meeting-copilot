@@ -7,13 +7,15 @@ from sqlalchemy import (
     CheckConstraint,
     DateTime,
     ForeignKey,
+    Index,
     Integer,
     String,
     Text,
     UniqueConstraint,
     func,
+    text,
 )
-from sqlalchemy.dialects.postgresql import JSONB, UUID
+from sqlalchemy.dialects.postgresql import JSONB, TSVECTOR, UUID
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from meeting_copilot_backend.knowledge_models import Base
@@ -26,6 +28,7 @@ class Meeting(Base):
             "artifact_status IN ('skipped', 'generating', 'ready', 'failed')",
             name="ck_meetings_artifact_status",
         ),
+        Index("ix_meetings_search_vector", "search_vector", postgresql_using="gin"),
     )
 
     id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
@@ -34,6 +37,9 @@ class Meeting(Base):
     ended_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     title: Mapped[str | None] = mapped_column(String(255), nullable=True)
     artifact_status: Mapped[str] = mapped_column(String(20), nullable=False)
+    search_vector: Mapped[str] = mapped_column(
+        TSVECTOR, nullable=False, server_default=text("''::tsvector")
+    )
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), onupdate=func.now()

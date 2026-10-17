@@ -35,6 +35,7 @@ from meeting_copilot_backend.knowledge_service import DocumentIngestionService
 from meeting_copilot_backend.meeting_history import (
     MeetingDetail,
     MeetingHistoryRepository,
+    MeetingSearchResult,
     MeetingSummary,
 )
 from meeting_copilot_backend.meeting_sessions import MeetingSessionRegistry
@@ -323,6 +324,18 @@ async def list_meetings(
     limit: int = Query(20, ge=1, le=100), offset: int = Query(0, ge=0, le=10_000)
 ) -> list[MeetingSummary]:
     return await meeting_history.list_meetings(limit, offset)
+
+
+@app.get("/api/meetings/search", response_model=list[MeetingSearchResult])
+async def search_meetings(
+    q: str = Query(min_length=1, max_length=200),
+    limit: int = Query(20, ge=1, le=100),
+    offset: int = Query(0, ge=0, le=10_000),
+) -> list[MeetingSearchResult]:
+    try:
+        return await meeting_history.search_meetings(q, limit, offset)
+    except ValueError as error:
+        raise HTTPException(422, str(error)) from error
 
 
 @app.get("/api/meetings/{meeting_id}", response_model=MeetingDetail)

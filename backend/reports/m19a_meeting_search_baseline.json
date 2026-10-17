@@ -1,0 +1,764 @@
+{
+  "method": "PostgreSQL simple FTS weighted A/B/C, plainto_tsquery",
+  "fixture_sha256": "2357caf1d6e49791cb1f541d07d4cef152fe2042d12e9aadd3b5f3df404b4afe",
+  "corpus_count": 24,
+  "query_count": 38,
+  "overall": {
+    "query_count": 38,
+    "answerable_count": 34,
+    "no_answer_count": 4,
+    "hit_at_1": 0.8235294117647058,
+    "hit_at_3": 0.8235294117647058,
+    "mrr": 0.8235294117647058,
+    "no_result_precision": 1.0,
+    "mean_latency_ms": 22.907947368421052,
+    "p95_latency_ms": 26.747,
+    "failures": {
+      "lexical mismatch / paraphrase": 5,
+      "morphology/tokenization": 1
+    },
+    "false_positive_count": 0
+  },
+  "by_language": {
+    "en": {
+      "query_count": 24,
+      "answerable_count": 21,
+      "no_answer_count": 3,
+      "hit_at_1": 0.8095238095238095,
+      "hit_at_3": 0.8095238095238095,
+      "mrr": 0.8095238095238095,
+      "no_result_precision": 1.0,
+      "mean_latency_ms": 22.651708333333332,
+      "p95_latency_ms": 25.701,
+      "failures": {
+        "lexical mismatch / paraphrase": 4
+      },
+      "false_positive_count": 0
+    },
+    "ru": {
+      "query_count": 14,
+      "answerable_count": 13,
+      "no_answer_count": 1,
+      "hit_at_1": 0.8461538461538461,
+      "hit_at_3": 0.8461538461538461,
+      "mrr": 0.8461538461538461,
+      "no_result_precision": 1.0,
+      "mean_latency_ms": 23.347214285714283,
+      "p95_latency_ms": 26.747,
+      "failures": {
+        "lexical mismatch / paraphrase": 1,
+        "morphology/tokenization": 1
+      },
+      "false_positive_count": 0
+    }
+  },
+  "by_query_type": {
+    "decision": {
+      "query_count": 4,
+      "answerable_count": 4,
+      "no_answer_count": 0,
+      "hit_at_1": 1.0,
+      "hit_at_3": 1.0,
+      "mrr": 1.0,
+      "no_result_precision": null,
+      "mean_latency_ms": 22.833,
+      "p95_latency_ms": 23.108,
+      "failures": {},
+      "false_positive_count": 0
+    },
+    "exact": {
+      "query_count": 14,
+      "answerable_count": 14,
+      "no_answer_count": 0,
+      "hit_at_1": 1.0,
+      "hit_at_3": 1.0,
+      "mrr": 1.0,
+      "no_result_precision": null,
+      "mean_latency_ms": 23.93607142857143,
+      "p95_latency_ms": 29.287,
+      "failures": {},
+      "false_positive_count": 0
+    },
+    "morphology": {
+      "query_count": 2,
+      "answerable_count": 2,
+      "no_answer_count": 0,
+      "hit_at_1": 0.5,
+      "hit_at_3": 0.5,
+      "mrr": 0.5,
+      "no_result_precision": null,
+      "mean_latency_ms": 22.6625,
+      "p95_latency_ms": 22.71,
+      "failures": {
+        "morphology/tokenization": 1
+      },
+      "false_positive_count": 0
+    },
+    "multi_term": {
+      "query_count": 3,
+      "answerable_count": 3,
+      "no_answer_count": 0,
+      "hit_at_1": 0.6666666666666666,
+      "hit_at_3": 0.6666666666666666,
+      "mrr": 0.6666666666666666,
+      "no_result_precision": null,
+      "mean_latency_ms": 23.663,
+      "p95_latency_ms": 25.213,
+      "failures": {
+        "lexical mismatch / paraphrase": 1
+      },
+      "false_positive_count": 0
+    },
+    "natural_question": {
+      "query_count": 1,
+      "answerable_count": 1,
+      "no_answer_count": 0,
+      "hit_at_1": 1.0,
+      "hit_at_3": 1.0,
+      "mrr": 1.0,
+      "no_result_precision": null,
+      "mean_latency_ms": 23.994,
+      "p95_latency_ms": 23.994,
+      "failures": {},
+      "false_positive_count": 0
+    },
+    "no_answer": {
+      "query_count": 4,
+      "answerable_count": 0,
+      "no_answer_count": 4,
+      "hit_at_1": null,
+      "hit_at_3": null,
+      "mrr": null,
+      "no_result_precision": 1.0,
+      "mean_latency_ms": 16.8235,
+      "p95_latency_ms": 22.52,
+      "failures": {},
+      "false_positive_count": 0
+    },
+    "owner_due": {
+      "query_count": 2,
+      "answerable_count": 2,
+      "no_answer_count": 0,
+      "hit_at_1": 1.0,
+      "hit_at_3": 1.0,
+      "mrr": 1.0,
+      "no_result_precision": null,
+      "mean_latency_ms": 23.544,
+      "p95_latency_ms": 23.575,
+      "failures": {},
+      "false_positive_count": 0
+    },
+    "paraphrase": {
+      "query_count": 4,
+      "answerable_count": 4,
+      "no_answer_count": 0,
+      "hit_at_1": 0.0,
+      "hit_at_3": 0.0,
+      "mrr": 0.0,
+      "no_result_precision": null,
+      "mean_latency_ms": 23.36725,
+      "p95_latency_ms": 23.765,
+      "failures": {
+        "lexical mismatch / paraphrase": 4
+      },
+      "false_positive_count": 0
+    },
+    "transcript_only": {
+      "query_count": 2,
+      "answerable_count": 2,
+      "no_answer_count": 0,
+      "hit_at_1": 1.0,
+      "hit_at_3": 1.0,
+      "mrr": 1.0,
+      "no_result_precision": null,
+      "mean_latency_ms": 23.954,
+      "p95_latency_ms": 24.092,
+      "failures": {},
+      "false_positive_count": 0
+    },
+    "unresolved": {
+      "query_count": 2,
+      "answerable_count": 2,
+      "no_answer_count": 0,
+      "hit_at_1": 1.0,
+      "hit_at_3": 1.0,
+      "mrr": 1.0,
+      "no_result_precision": null,
+      "mean_latency_ms": 23.999000000000002,
+      "p95_latency_ms": 24.695,
+      "failures": {},
+      "false_positive_count": 0
+    }
+  },
+  "queries": [
+    {
+      "id": "Q01",
+      "language": "en",
+      "kind": "exact",
+      "query": "Alembic migration",
+      "relevant": [
+        "M01"
+      ],
+      "found": [
+        "M01"
+      ],
+      "first_relevant_rank": 1,
+      "latency_ms": 29.287,
+      "failure_category": null
+    },
+    {
+      "id": "Q02",
+      "language": "ru",
+      "kind": "exact",
+      "query": "миграции PostgreSQL",
+      "relevant": [
+        "M02"
+      ],
+      "found": [
+        "M02"
+      ],
+      "first_relevant_rank": 1,
+      "latency_ms": 23.632,
+      "failure_category": null
+    },
+    {
+      "id": "Q03",
+      "language": "en",
+      "kind": "exact",
+      "query": "refresh token expiry",
+      "relevant": [
+        "M03"
+      ],
+      "found": [
+        "M03"
+      ],
+      "first_relevant_rank": 1,
+      "latency_ms": 22.726,
+      "failure_category": null
+    },
+    {
+      "id": "Q04",
+      "language": "ru",
+      "kind": "exact",
+      "query": "ротация токенов",
+      "relevant": [
+        "M04"
+      ],
+      "found": [
+        "M04"
+      ],
+      "first_relevant_rank": 1,
+      "latency_ms": 26.747,
+      "failure_category": null
+    },
+    {
+      "id": "Q05",
+      "language": "en",
+      "kind": "exact",
+      "query": "MinIO multipart uploads",
+      "relevant": [
+        "M05"
+      ],
+      "found": [
+        "M05"
+      ],
+      "first_relevant_rank": 1,
+      "latency_ms": 25.701,
+      "failure_category": null
+    },
+    {
+      "id": "Q06",
+      "language": "ru",
+      "kind": "exact",
+      "query": "бакеты MinIO",
+      "relevant": [
+        "M06"
+      ],
+      "found": [
+        "M06"
+      ],
+      "first_relevant_rank": 1,
+      "latency_ms": 22.937,
+      "failure_category": null
+    },
+    {
+      "id": "Q07",
+      "language": "en",
+      "kind": "multi_term",
+      "query": "Celery Redis workers",
+      "relevant": [
+        "M07",
+        "M08"
+      ],
+      "found": [
+        "M07",
+        "M19"
+      ],
+      "first_relevant_rank": 1,
+      "latency_ms": 25.213,
+      "failure_category": null
+    },
+    {
+      "id": "Q08",
+      "language": "ru",
+      "kind": "multi_term",
+      "query": "повторные задачи Celery",
+      "relevant": [
+        "M08"
+      ],
+      "found": [
+        "M08"
+      ],
+      "first_relevant_rank": 1,
+      "latency_ms": 22.879,
+      "failure_category": null
+    },
+    {
+      "id": "Q09",
+      "language": "en",
+      "kind": "exact",
+      "query": "health endpoint FastAPI",
+      "relevant": [
+        "M09"
+      ],
+      "found": [
+        "M09"
+      ],
+      "first_relevant_rank": 1,
+      "latency_ms": 22.73,
+      "failure_category": null
+    },
+    {
+      "id": "Q10",
+      "language": "ru",
+      "kind": "exact",
+      "query": "эндпоинт здоровья",
+      "relevant": [
+        "M10"
+      ],
+      "found": [
+        "M10",
+        "M20"
+      ],
+      "first_relevant_rank": 1,
+      "latency_ms": 23.011,
+      "failure_category": null
+    },
+    {
+      "id": "Q11",
+      "language": "en",
+      "kind": "exact",
+      "query": "Docker Compose profiles",
+      "relevant": [
+        "M11"
+      ],
+      "found": [
+        "M11"
+      ],
+      "first_relevant_rank": 1,
+      "latency_ms": 22.729,
+      "failure_category": null
+    },
+    {
+      "id": "Q12",
+      "language": "ru",
+      "kind": "exact",
+      "query": "Docker Compose healthchecks",
+      "relevant": [
+        "M12"
+      ],
+      "found": [
+        "M12"
+      ],
+      "first_relevant_rank": 1,
+      "latency_ms": 23.679,
+      "failure_category": null
+    },
+    {
+      "id": "Q13",
+      "language": "en",
+      "kind": "exact",
+      "query": "pgvector embeddings benchmark",
+      "relevant": [
+        "M13"
+      ],
+      "found": [
+        "M13"
+      ],
+      "first_relevant_rank": 1,
+      "latency_ms": 23.516,
+      "failure_category": null
+    },
+    {
+      "id": "Q14",
+      "language": "ru",
+      "kind": "exact",
+      "query": "размерность эмбеддингов",
+      "relevant": [
+        "M14"
+      ],
+      "found": [
+        "M14"
+      ],
+      "first_relevant_rank": 1,
+      "latency_ms": 22.873,
+      "failure_category": null
+    },
+    {
+      "id": "Q15",
+      "language": "en",
+      "kind": "decision",
+      "query": "transcript retention thirty days",
+      "relevant": [
+        "M15"
+      ],
+      "found": [
+        "M15"
+      ],
+      "first_relevant_rank": 1,
+      "latency_ms": 22.77,
+      "failure_category": null
+    },
+    {
+      "id": "Q16",
+      "language": "ru",
+      "kind": "decision",
+      "query": "хранить записи четырнадцать дней",
+      "relevant": [
+        "M16"
+      ],
+      "found": [
+        "M16"
+      ],
+      "first_relevant_rank": 1,
+      "latency_ms": 22.828,
+      "failure_category": null
+    },
+    {
+      "id": "Q17",
+      "language": "en",
+      "kind": "exact",
+      "query": "design color palette",
+      "relevant": [
+        "M17"
+      ],
+      "found": [
+        "M17"
+      ],
+      "first_relevant_rank": 1,
+      "latency_ms": 22.862,
+      "failure_category": null
+    },
+    {
+      "id": "Q18",
+      "language": "ru",
+      "kind": "exact",
+      "query": "кофе кафе",
+      "relevant": [
+        "M18"
+      ],
+      "found": [
+        "M18"
+      ],
+      "first_relevant_rank": 1,
+      "latency_ms": 22.675,
+      "failure_category": null
+    },
+    {
+      "id": "Q19",
+      "language": "en",
+      "kind": "decision",
+      "query": "MinIO upload retries three",
+      "relevant": [
+        "M19"
+      ],
+      "found": [
+        "M19"
+      ],
+      "first_relevant_rank": 1,
+      "latency_ms": 22.626,
+      "failure_category": null
+    },
+    {
+      "id": "Q20",
+      "language": "ru",
+      "kind": "decision",
+      "query": "оповещение сбое кэша",
+      "relevant": [
+        "M20"
+      ],
+      "found": [
+        "M20"
+      ],
+      "first_relevant_rank": 1,
+      "latency_ms": 23.108,
+      "failure_category": null
+    },
+    {
+      "id": "Q21",
+      "language": "en",
+      "kind": "unresolved",
+      "query": "review migration plan",
+      "relevant": [
+        "M21"
+      ],
+      "found": [
+        "M21",
+        "M01"
+      ],
+      "first_relevant_rank": 1,
+      "latency_ms": 23.303,
+      "failure_category": null
+    },
+    {
+      "id": "Q22",
+      "language": "en",
+      "kind": "transcript_only",
+      "query": "row lock deadlock",
+      "relevant": [
+        "M22"
+      ],
+      "found": [
+        "M22"
+      ],
+      "first_relevant_rank": 1,
+      "latency_ms": 23.816,
+      "failure_category": null
+    },
+    {
+      "id": "Q23",
+      "language": "ru",
+      "kind": "transcript_only",
+      "query": "очередь задач зависла",
+      "relevant": [
+        "M23"
+      ],
+      "found": [
+        "M23"
+      ],
+      "first_relevant_rank": 1,
+      "latency_ms": 24.092,
+      "failure_category": null
+    },
+    {
+      "id": "Q24",
+      "language": "en",
+      "kind": "owner_due",
+      "query": "Alex due Friday",
+      "relevant": [
+        "M01",
+        "M07",
+        "M24"
+      ],
+      "found": [
+        "M24",
+        "M07",
+        "M01"
+      ],
+      "first_relevant_rank": 1,
+      "latency_ms": 23.575,
+      "failure_category": null
+    },
+    {
+      "id": "Q25",
+      "language": "en",
+      "kind": "natural_question",
+      "query": "What did we decide about MinIO?",
+      "relevant": [
+        "M05",
+        "M06",
+        "M19"
+      ],
+      "found": [
+        "M05",
+        "M19",
+        "M06",
+        "M12"
+      ],
+      "first_relevant_rank": 1,
+      "latency_ms": 23.994,
+      "failure_category": null
+    },
+    {
+      "id": "Q26",
+      "language": "en",
+      "kind": "owner_due",
+      "query": "meeting where Alex had something due Friday",
+      "relevant": [
+        "M01",
+        "M07",
+        "M24"
+      ],
+      "found": [
+        "M24",
+        "M07",
+        "M01"
+      ],
+      "first_relevant_rank": 1,
+      "latency_ms": 23.513,
+      "failure_category": null
+    },
+    {
+      "id": "Q27",
+      "language": "en",
+      "kind": "unresolved",
+      "query": "unresolved review question",
+      "relevant": [
+        "M21"
+      ],
+      "found": [
+        "M21",
+        "M01",
+        "M03",
+        "M17"
+      ],
+      "first_relevant_rank": 1,
+      "latency_ms": 24.695,
+      "failure_category": null
+    },
+    {
+      "id": "Q28",
+      "language": "en",
+      "kind": "multi_term",
+      "query": "bucket upload retry",
+      "relevant": [
+        "M05",
+        "M19"
+      ],
+      "found": [],
+      "first_relevant_rank": null,
+      "latency_ms": 22.897,
+      "failure_category": "lexical mismatch / paraphrase"
+    },
+    {
+      "id": "Q29",
+      "language": "en",
+      "kind": "paraphrase",
+      "query": "authentication credential renewal",
+      "relevant": [
+        "M03",
+        "M04"
+      ],
+      "found": [],
+      "first_relevant_rank": null,
+      "latency_ms": 23.071,
+      "failure_category": "lexical mismatch / paraphrase"
+    },
+    {
+      "id": "Q30",
+      "language": "en",
+      "kind": "paraphrase",
+      "query": "background job queue",
+      "relevant": [
+        "M07",
+        "M08",
+        "M23"
+      ],
+      "found": [],
+      "first_relevant_rank": null,
+      "latency_ms": 23.134,
+      "failure_category": "lexical mismatch / paraphrase"
+    },
+    {
+      "id": "Q31",
+      "language": "en",
+      "kind": "paraphrase",
+      "query": "database schema evolution",
+      "relevant": [
+        "M01",
+        "M02"
+      ],
+      "found": [],
+      "first_relevant_rank": null,
+      "latency_ms": 23.765,
+      "failure_category": "lexical mismatch / paraphrase"
+    },
+    {
+      "id": "Q32",
+      "language": "ru",
+      "kind": "paraphrase",
+      "query": "служба проверки состояния",
+      "relevant": [
+        "M10"
+      ],
+      "found": [],
+      "first_relevant_rank": null,
+      "latency_ms": 23.499,
+      "failure_category": "lexical mismatch / paraphrase"
+    },
+    {
+      "id": "Q33",
+      "language": "en",
+      "kind": "morphology",
+      "query": "worker",
+      "relevant": [
+        "M07",
+        "M19"
+      ],
+      "found": [
+        "M07",
+        "M19"
+      ],
+      "first_relevant_rank": 1,
+      "latency_ms": 22.71,
+      "failure_category": null
+    },
+    {
+      "id": "Q34",
+      "language": "ru",
+      "kind": "morphology",
+      "query": "миграцией PostgreSQL",
+      "relevant": [
+        "M02"
+      ],
+      "found": [],
+      "first_relevant_rank": null,
+      "latency_ms": 22.615,
+      "failure_category": "morphology/tokenization"
+    },
+    {
+      "id": "Q35",
+      "language": "en",
+      "kind": "no_answer",
+      "query": "nonexistent quantum roadmap",
+      "relevant": [],
+      "found": [],
+      "first_relevant_rank": null,
+      "latency_ms": 22.476,
+      "failure_category": null
+    },
+    {
+      "id": "Q36",
+      "language": "en",
+      "kind": "no_answer",
+      "query": "invoice payment approval",
+      "relevant": [],
+      "found": [],
+      "first_relevant_rank": null,
+      "latency_ms": 22.52,
+      "failure_category": null
+    },
+    {
+      "id": "Q37",
+      "language": "ru",
+      "kind": "no_answer",
+      "query": "космический корабль бюджет",
+      "relevant": [],
+      "found": [],
+      "first_relevant_rank": null,
+      "latency_ms": 22.286,
+      "failure_category": null
+    },
+    {
+      "id": "Q38",
+      "language": "en",
+      "kind": "no_answer",
+      "query": "...",
+      "relevant": [],
+      "found": [],
+      "first_relevant_rank": null,
+      "latency_ms": 0.012,
+      "failure_category": null
+    }
+  ]
+}
