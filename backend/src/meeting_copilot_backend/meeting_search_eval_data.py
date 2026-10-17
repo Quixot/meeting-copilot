@@ -7,7 +7,7 @@ from dataclasses import dataclass
 class EvalMeeting:
     key: str
     language: str
-    transcript: tuple[str, str]
+    transcript: tuple[str, ...]
     summary: str
     decisions: tuple[str, ...] = ()
     actions: tuple[tuple[str, str | None, str | None], ...] = ()

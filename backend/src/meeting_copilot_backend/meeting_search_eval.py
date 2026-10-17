@@ -205,9 +205,34 @@ async def evaluate(url: str) -> dict:
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--dataset", choices=("m19a", "m19b"), default="m19a")
+    parser.add_argument(
+        "--strategy", choices=("lexical", "semantic", "hybrid", "all"), default="lexical"
+    )
+    parser.add_argument("--representation", choices=("artifact", "chunked"), default="chunked")
     parser.add_argument("--output", type=Path, required=True)
     args = parser.parse_args()
     url = require_evaluation_database(os.getenv("KB_TEST_DATABASE_URL"))
+    if args.dataset == "m19b":
+        from meeting_copilot_backend.meeting_search_m19b import evaluate as evaluate_m19b
+
+        report = asyncio.run(
+            evaluate_m19b(url, strategy=args.strategy, representation=args.representation)
+        )
+        args.output.parent.mkdir(parents=True, exist_ok=True)
+        args.output.write_text(
+            json.dumps(report, indent=2, ensure_ascii=False) + "\n", encoding="utf-8"
+        )
+        print(
+            json.dumps(
+                {name: result["overall"] for name, result in report["strategies"].items()},
+                indent=2,
+            )
+        )
+        print(f"Report: {args.output}")
+        return
+    if args.strategy != "lexical":
+        parser.error("M19A supports lexical evaluation only.")
     report = asyncio.run(evaluate(url))
     args.output.parent.mkdir(parents=True, exist_ok=True)
     args.output.write_text(

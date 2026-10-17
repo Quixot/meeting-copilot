@@ -84,3 +84,6 @@ backend/data/retrieval_query_eval/*
 !backend/data/retrieval_query_eval/heldout_manifest.jsonl
 !backend/data/retrieval_query_eval/heldout_manifest.metadata.json
 !backend/data/retrieval_query_eval/v2_policy.metadata.json
+
+# Local real-model M19B measurements; frozen fixture and method remain tracked.
+/backend/reports/m19b_meeting_search_validation.json

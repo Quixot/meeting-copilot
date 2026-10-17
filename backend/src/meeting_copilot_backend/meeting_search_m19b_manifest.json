@@ -1,0 +1,9 @@
+{
+  "version": "m19b-heldout-v1",
+  "frozen_at_utc": "2026-10-17",
+  "meeting_count": 32,
+  "query_count": 54,
+  "dataset_sha256": "567d55e0ee8e2c1a65ac3fcb8f53832505f548f0581ecd447b45ad4f6297eca5",
+  "source_sha256": "6cb314c44a1bd0c01a9969f1fe80dfdfb4ce9bcef791d86b8ec59e575efd3801",
+  "notes": "Annotations validated; 16 EN and 16 RU meetings, 27 EN and 27 RU queries. No exact M19A meeting utterance or query overlap. Freeze precedes model or lexical evaluation."
+}
