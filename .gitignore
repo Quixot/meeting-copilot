@@ -89,3 +89,6 @@ backend/data/retrieval_query_eval/*
 /backend/reports/m19b_meeting_search_validation.json
 /backend/reports/m19b1_development_calibration.json
 /backend/reports/m19b1_abstention_validation.json
+/backend/reports/m19b2_development_pairs.json
+/backend/reports/m19b2_supporting_pairs.json
+/backend/reports/m19b2_development_analysis.json
