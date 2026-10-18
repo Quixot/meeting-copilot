@@ -191,7 +191,25 @@ class MeetingArtifactCoordinator:
                 pass
             return
         if on_ready is not None:
-            await on_ready(artifact)
+            try:
+                await on_ready(artifact)
+            except Exception:
+                logger.exception(
+                    "Meeting artifact session=%s lifecycle=persistence_failed", session_id
+                )
+                if on_failed is not None:
+                    await on_failed()
+                try:
+                    await emit(
+                        {
+                            "type": "meeting.artifact.error",
+                            "session_id": session_id,
+                            "message": "Meeting summary is unavailable.",
+                        }
+                    )
+                except RuntimeError:
+                    pass
+                return
         logger.info(
             "Meeting artifact session=%s lifecycle=ready provider_ms=%.2f decisions=%s "
             "action_items=%s unresolved_questions=%s",

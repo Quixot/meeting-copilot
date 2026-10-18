@@ -16,6 +16,7 @@ from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from sqlalchemy.orm import selectinload
 
+from meeting_copilot_backend.action_items import ActionItemRepository
 from meeting_copilot_backend.meeting_artifacts import ArtifactUtterance, MeetingArtifact
 from meeting_copilot_backend.meeting_models import (
     Meeting,
@@ -153,6 +154,7 @@ def normalize_search_query(query: str) -> str:
 class MeetingHistoryRepository:
     def __init__(self, sessions: async_sessionmaker[AsyncSession]) -> None:
         self._sessions = sessions
+        self._actions = ActionItemRepository(sessions)
 
     async def finalize(
         self,
@@ -225,6 +227,13 @@ class MeetingHistoryRepository:
                 .returning(Meeting.id)
             )
             if result.scalar_one_or_none() is None:
+                logger.info(
+                    "Meeting artifact idempotent_hit session_id=%s meeting_id=%s "
+                    "action_items_skipped=%s",
+                    session_id,
+                    meeting_id,
+                    len(artifact.action_items),
+                )
                 return
             session.add(
                 PersistedMeetingArtifact(
@@ -233,15 +242,21 @@ class MeetingHistoryRepository:
                 )
             )
             await session.flush()
+            created_actions, duplicate_actions = await self._actions.materialize(
+                session, meeting_id, artifact
+            )
             await session.execute(
                 update(Meeting)
                 .where(Meeting.id == meeting_id)
                 .values(search_vector=func.meeting_search_document(meeting_id))
             )
         logger.info(
-            "Meeting artifact persisted session_id=%s meeting_id=%s artifact_status=ready",
+            "Meeting artifact persisted session_id=%s meeting_id=%s artifact_status=ready "
+            "action_items_materialized=%s action_items_duplicate=%s",
             session_id,
             meeting_id,
+            created_actions,
+            duplicate_actions,
         )
 
     async def mark_artifact_failed(self, meeting_id: UUID, session_id: str) -> None:

@@ -13,6 +13,7 @@
     "verify:suggestion-lifecycle": "node scripts/verify-suggestion-lifecycle.mjs",
     "verify:meeting-artifact": "node scripts/verify-meeting-artifact.mjs",
     "verify:meeting-history": "node scripts/verify-meeting-history.mjs",
+    "verify:action-items": "node scripts/verify-action-items.mjs",
     "build": "npm run typecheck && vite build",
     "preview": "vite preview"
   },

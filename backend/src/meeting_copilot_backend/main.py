@@ -20,6 +20,12 @@ from fastapi.middleware.cors import CORSMiddleware
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from meeting_copilot_backend.action_items import (
+    ActionFilter,
+    ActionItemRepository,
+    ActionItemResponse,
+    ActionItemStatusUpdate,
+)
 from meeting_copilot_backend.audio_ingestion import AudioIngestor, VADConfig
 from meeting_copilot_backend.context_retrieval import (
     ContextRetrievalConfig,
@@ -224,6 +230,7 @@ relevance_service = RelevanceService(RelevanceConfig.from_environment())
 repair_config = TranscriptRepairConfig.from_env()
 repair_provider = create_repair_provider(repair_config) if repair_config.enabled else None
 meeting_history = MeetingHistoryRepository(sessions)
+action_items = ActionItemRepository(sessions)
 meeting_sessions = MeetingSessionRegistry(
     retrieval_service,
     language=transcription_config.language,
@@ -238,7 +245,7 @@ app.add_middleware(
     CORSMiddleware,
     allow_origins=["http://localhost:5173", "http://127.0.0.1:5173"],
     allow_credentials=False,
-    allow_methods=["GET", "POST", "DELETE"],
+    allow_methods=["GET", "POST", "PATCH", "DELETE"],
     allow_headers=["content-type"],
 )
 
@@ -324,6 +331,23 @@ async def list_meetings(
     limit: int = Query(20, ge=1, le=100), offset: int = Query(0, ge=0, le=10_000)
 ) -> list[MeetingSummary]:
     return await meeting_history.list_meetings(limit, offset)
+
+
+@app.get("/api/action-items", response_model=list[ActionItemResponse])
+async def list_action_items(
+    status: ActionFilter = "open",
+    limit: int = Query(20, ge=1, le=100),
+    offset: int = Query(0, ge=0, le=10_000),
+) -> list[ActionItemResponse]:
+    return await action_items.list_items(status, limit, offset)
+
+
+@app.patch("/api/action-items/{item_id}", response_model=ActionItemResponse)
+async def update_action_item(item_id: UUID, request: ActionItemStatusUpdate) -> ActionItemResponse:
+    item = await action_items.update_status(item_id, request.status)
+    if item is None:
+        raise HTTPException(404, "Action item not found.")
+    return item
 
 
 @app.get("/api/meetings/search", response_model=list[MeetingSearchResult])

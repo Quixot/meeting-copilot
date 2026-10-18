@@ -6,7 +6,9 @@ Meeting Copilot is a Windows desktop meeting-assistance prototype with an Electr
 
 ## Development status
 
-The project has progressed well beyond the initial connectivity milestone. The current prototype includes independent microphone/system capture, WebRTC + Silero hybrid VAD, CUDA STT profiles for English and Russian, Transcript Quality Gate filtering, PostgreSQL/pgvector Knowledge Base retrieval with multilingual E5 embeddings, BGE relevance filtering, Skills, and live grounded Suggestions. It is still a development/portfolio prototype rather than a finished product; Milestone 14A measured domain-terminology robustness, and 14A.2 is a local-HQ live pilot before any semantic transcript-repair layer is introduced.
+The project has progressed from an audio/STT prototype into a local meeting-assistance system with durable post-meeting state. The current implementation includes independent microphone/system capture, WebRTC + Silero hybrid VAD, CUDA STT profiles for English and Russian, a deterministic Transcript Quality Gate, PostgreSQL/pgvector Knowledge Base retrieval with multilingual E5 embeddings and BGE relevance filtering, optional guarded semantic transcript repair with visible provenance, selective retrieval-query history, Skills, grounded live Suggestions with idempotent lifecycle handling and multi-source evidence, structured post-meeting artifacts, persistent Meeting History, and PostgreSQL full-text meeting search.
+
+The project is still a development/portfolio prototype rather than a finished product. Recent milestones deliberately separate candidate retrieval, relevance, query-context policy, transcript repair, suggestion state, evidence attribution, durable meeting data, and search. Semantic meeting-search experiments produced strong candidate ranking but did not meet abstention/relevance guardrails, so production Meeting History search remains the simpler PostgreSQL lexical implementation.
 
 ## Prerequisites
 
@@ -88,7 +90,7 @@ uv run alembic upgrade head
 
 The launcher verifies Docker, starts the existing project containers with `docker compose up -d`, checks Python `3.13.9`, derives the current WSL gateway only when `SUGGESTION_BASE_URL` is unset, verifies the LM Studio model, and runs the CUDA preflight for the default `STT_PROFILE=cuda`. It then delegates GPU startup to `backend/scripts/run-backend-gpu.sh`. Set `STT_PROFILE=cpu` to skip the CUDA preflight and run the normal backend command.
 
-The local-launcher defaults are `SUGGESTION_PROVIDER=openai_compatible`, `SUGGESTION_MODEL=openai/gpt-oss-20b`, `SUGGESTION_TIMEOUT_SECONDS=20`, `STT_PROFILE=cuda`, `VAD_PROVIDER=hybrid`, `STT_WARMUP_ON_STARTUP=true`, and the local BGE relevance gate (`RELEVANCE_ENABLED=true`, `BAAI/bge-reranker-v2-m3`, provisional threshold `-1.8`, candidate Top-5, max 3 context chunks). In hybrid mode, WebRTC owns streaming boundaries and Silero validates completed candidates. The measured M14A CORE terminology glossary is now a **local-HQ live pilot default** for `cuda` and `cuda_ru` launches when `STT_HOTWORDS` is unset. These are launcher-only defaults; the backend's portable/test defaults remain the fake suggestion provider, CPU STT without hotwords, WebRTC VAD, and relevance disabled. See [terminology live pilot](docs/stt_terminology_live_pilot.md).
+The local-launcher defaults are `SUGGESTION_PROVIDER=openai_compatible`, `SUGGESTION_MODEL=openai/gpt-oss-20b`, `SUGGESTION_TIMEOUT_SECONDS=20`, `STT_PROFILE=cuda`, `VAD_PROVIDER=hybrid`, `STT_WARMUP_ON_STARTUP=true`, `RETRIEVAL_QUERY_STRATEGY=referential_previous`, and the local BGE relevance gate (`RELEVANCE_ENABLED=true`, `BAAI/bge-reranker-v2-m3`, provisional threshold `-1.8`, candidate Top-5, max 3 context chunks). In hybrid mode, WebRTC owns streaming boundaries and Silero validates completed candidates. The measured M14A CORE terminology glossary is a **local-HQ live pilot default** for `cuda` and `cuda_ru` launches when `STT_HOTWORDS` is unset. These are launcher-only defaults; the backend's portable/test defaults remain the fake suggestion provider, CPU STT without hotwords, WebRTC VAD, and relevance disabled. See [terminology live pilot](docs/stt_terminology_live_pilot.md).
 
 ## Run the desktop app
 
@@ -124,6 +126,12 @@ cd backend
 uv run pytest
 uv run ruff check .
 ```
+
+### Destructive database-test safety
+
+Database integration tests that truncate or otherwise reset Knowledge Base state must use an explicit isolated PostgreSQL database. The shared test guard requires `KB_TEST_DATABASE_URL` to use the `postgresql+asyncpg` driver and a database name ending in `_test`; there is no fallback to the normal development `DATABASE_URL`. Missing configuration skips destructive fixtures, while an unsafe URL fails before a test engine or session is created.
+
+The normal development database is therefore never an acceptable target for destructive fixtures. Keep migration/destructive validation on an explicitly named test database such as `meeting_copilot_test`.
 
 ## Local embedding model setup
 
@@ -348,18 +356,76 @@ b853be9d6e8100f40d76de6a93fa74efc3ea70c9
 feat: add BGE relevance gate with multilingual validation
 ```
 
-### Milestone 14 — terminology and semantic recovery (pilot / backlog)
+### Milestone 14 — terminology and guarded semantic recovery
 
-Recent live runs showed that downstream retrieval can fail when STT destroys a technical entity, for example `access token → Axis Token` or `backend →` a phonetically unrelated phrase. The completed **14A — Domain Terminology STT Benchmark** compared baseline STT against a deliberately narrow project glossary, measuring terminology recall and control-speech regressions. Its strong-win result now supports the **14A.2 local-HQ live pilot**; [the live checklist](docs/stt_terminology_live_pilot.md) keeps that separate from a final default decision.
+Live runs showed that downstream retrieval can fail when STT destroys a technical entity, for example `access token → Axis Token` or `backend →` a phonetically unrelated phrase. **14A — Domain Terminology STT Benchmark** therefore compared baseline STT against a deliberately narrow project glossary. The measured CORE glossary produced a strong terminology-recall gain and is used as a local-HQ live-pilot default rather than being generated dynamically from KB content.
 
-Planned follow-ups are intentionally separate:
+**14B — TranscriptRepairProvider** added a separate provider-neutral semantic-repair layer. Provider output is never trusted directly: a deterministic policy accepts only minimal changes that restore known CORE terminology and rejects unrelated lexical edits. The GPT-OSS development evaluation produced 4/6 effective required repairs, preserved all 11 controls, introduced no accepted wrong semantic changes or unsupported additions, and blocked one unsafe proposal. Provider self-reported confidence is telemetry only, not a safety signal.
 
-- **14B — TranscriptRepairProvider:** optional LLM-based semantic repair with a strict contract;
-- **14C — conditional semantic re-retrieval:** rerun E5/BGE only when repair materially changes the utterance;
-- **14D — raw vs repaired transcript UX:** keep the original STT transcript immutable and expose repaired interpretation with provenance.
+**14C — conditional semantic re-retrieval** runs repair only after the normal E5 + BGE path returns zero accepted context. An accepted changed repair can trigger one second retrieval pass; rejected, unchanged, or failed repairs preserve the original no-context behavior. Raw transcript/history is never rewritten.
 
-The guiding rule is that raw STT output is evidence, not necessarily the canonical semantic representation used by downstream reasoning.
+**14D — repair provenance** exposes an accepted retrieval-only repair in Relevant Context as a compact `Adjusted for retrieval` indicator such as `pecan → backend`. The Live Transcript remains the immutable STT record. See [transcript repair](docs/transcript_repair.md).
 
+The guiding rule is that raw STT output is evidence, while downstream retrieval may use a separately guarded semantic interpretation with explicit provenance.
+
+### Milestone 15 — retrieval query isolation
+
+The original live retrieval query joined up to three recent quality-accepted utterances. Evaluation showed that this preserved some follow-up recall but also caused stale-topic contamination: a previous topic could continue influencing a new self-contained question.
+
+M15 evaluated `current_only`, `current_plus_previous`, the production `current_rolling` baseline, and a conservative `referential_previous` policy. On the frozen held-out set, `referential_previous` substantially outperformed rolling history while preserving zero false-positive context on the no-context cases. A more permissive v2 heuristic improved one follow-up but violated a topic-switch query-policy guardrail and was rejected.
+
+Production therefore defaults to:
+
+```text
+current quality-accepted utterance
++ immediately previous accepted utterance only when v1 detects a reference
+→ E5
+→ BGE
+```
+
+Older history is never included in the retrieval query. `RETRIEVAL_QUERY_STRATEGY=current_rolling` remains an explicit rollback/debug option; `referential_previous_v2` is not a production strategy. M14C repaired-second-pass retrieval uses the same query-context policy. See [retrieval query evaluation](docs/retrieval_query_evaluation.md).
+
+### Milestone 16 — suggestion lifecycle reliability
+
+Live Suggestions use the existing backend `suggestion-N` generation ID as stable lifecycle identity. The desktop keeps one session-scoped lifecycle state and accepts only monotonic transitions:
+
+```text
+pending → completed
+pending → failed
+```
+
+Duplicate/replayed events, older generations, and old-session messages are idempotently ignored instead of creating duplicate cards or archived history. Completed suggestions remain visible while a newer request is pending or fails, with the existing bounded history of 10 completed sets. Starting a fresh meeting or ending the final source clears transient suggestion state. See [suggestion lifecycle](docs/suggestion_lifecycle.md).
+
+### Milestone 17 — authoritative multi-source evidence
+
+Suggestion providers already return context-local evidence references (`K1`, `K2`, ...). M17 kept that protocol and strengthened the backend boundary: references are deduplicated in provider order, invalid refs are dropped, and every emitted chunk ID is revalidated against the exact captured context for that generation.
+
+One suggestion can therefore cite several authoritative KB chunks, including chunks from different documents or multiple passages from the same document. The desktop renders those passages individually rather than collapsing multi-source evidence into a count. Evidence is provenance, not model confidence, and Skills remain behavioral guidance rather than evidence sources. See [evidence attribution](docs/evidence_attribution.md).
+
+### Milestone 18 — post-meeting artifacts and persistent history
+
+When the final audio source is explicitly stopped, the backend waits for pending accepted transcription and can generate one structured post-meeting artifact from the **quality-accepted raw transcript only**:
+
+- concise summary;
+- decisions;
+- action items with nullable owner/due fields;
+- unresolved questions.
+
+The artifact provider does not receive KB context or retrieval-only repair text. Short sessions are skipped, transcript preparation is bounded, and validation removes empty/duplicate items while refusing to infer unstated owner/due values. See [meeting artifact](docs/meeting_artifact.md).
+
+M18B made completed meetings durable. PostgreSQL stores meeting metadata, ordered accepted utterances, and one artifact/status per meeting. Provider failure leaves the meeting and transcript persisted with a failed artifact status. `GET /api/meetings` lists recent meetings and `GET /api/meetings/{id}` returns the ordered transcript and artifact. The desktop Meeting History view reopens persisted meetings after backend restart. See [meeting history](docs/meeting_history.md).
+
+### Milestone 19 — meeting search baseline and semantic-search research
+
+Production Meeting History search is PostgreSQL full-text search, not vector search. An additive search index builds a GIN-backed `tsvector` with language-neutral `simple` tokenization for EN/RU. Decisions, action items, owner/due values, and unresolved questions receive weight A; summary receives B; accepted raw transcript receives C. `GET /api/meetings/search` returns bounded meeting-level results, and the desktop History view switches cleanly between recent meetings and search results.
+
+The M19A synthetic development baseline reached Hit@1/MRR `0.824` with `1.000` no-result precision and about `23 ms` mean local query latency. Subsequent semantic experiments deliberately remained evaluation-only:
+
+- **M19B:** multilingual E5 greatly improved answerable ranking (`0.833` Hit@1 on the frozen set) but returned a meeting for every no-answer query. Simple RRF added no Top-3 benefit and increased latency.
+- **M19B.1:** a development-calibrated cosine gate reached `0.900` blind no-answer abstention but falsely abstained on `55.9%` of answerable queries, demonstrating that nearest-neighbor similarity is not an answerability score.
+- **M19B.2:** the existing `BAAI/bge-reranker-v2-m3` cross-encoder improved abstention on observed development queries but still rejected about `27%` of valid searches; Top-3 reranking corrected no E5 Top-1 mistakes and introduced regressions. No production policy or threshold was frozen.
+
+The resulting production decision is intentionally conservative: keep PostgreSQL lexical search. E5 remains strong evidence for semantic candidate retrieval, but neither cosine thresholds nor the tested cross-encoder produced an acceptable relevance/abstention trade-off for Meeting History. See [meeting search](docs/meeting_search.md).
 
 ### Live transcription profiles
 
@@ -480,14 +546,5 @@ STT_PROFILE=cuda ./scripts/run-backend-gpu.sh -- \
 
 Optionally repeat the second command for captures `000001` and `000002`. The replay prints the resolved STT configuration, hotwords, hypothesis, diagnostics, and latency. Its `--hotwords` option is explicit and separate from the local-HQ live pilot; neither uses an `initial_prompt`. Retain the terminal output for the baseline and hotword replay, the Silero per-file report, and the captured-file names. Share WAV files only through an appropriate private channel and with participant consent.
 
-
-M14B.1 GPT-OSS:
-- effective required repairs: 4/6
-- preservation: 11/11
-- wrong semantic changes: 0
-- unsupported additions: 0
-- unsafe proposals blocked: 1
-- provider proposal remains imperfect
-- self-reported confidence is not a safety signal
 
 

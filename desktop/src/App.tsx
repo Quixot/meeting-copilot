@@ -19,6 +19,7 @@ import { RelevantContext } from "./RelevantContext";
 import { SuggestionsPanel } from "./SuggestionsPanel";
 import { MeetingArtifactPanel } from "./MeetingArtifactPanel";
 import { MeetingHistoryView } from "./MeetingHistoryView";
+import { ActionItemsView } from "./ActionItemsView";
 import { artifactFailed, artifactStarted, artifactUpdated, newArtifactSession } from "./artifactLifecycle";
 import {
   newSuggestionSession,
@@ -34,7 +35,8 @@ type MicrophoneState = "not-capturing" | "capturing" | "permission-denied" | "er
 type TransportState = "not-streaming" | "streaming" | "error";
 
 export function App() {
-  const [view, setView] = useState<"meeting" | "history" | "knowledge" | "skills">("meeting");
+  const [view, setView] = useState<"meeting" | "history" | "actions" | "knowledge" | "skills">("meeting");
+  const [historyTarget, setHistoryTarget] = useState<string | null>(null);
   const [historyRefreshKey, setHistoryRefreshKey] = useState(0);
   const [connectionState, setConnectionState] = useState<ConnectionState>("disconnected");
   const [systemState, setSystemState] = useState<CaptureState>("not-capturing");
@@ -337,11 +339,12 @@ export function App() {
     <main className="app-shell">
       <nav className="app-nav" aria-label="Primary navigation">
         <button className={view === "meeting" ? "active" : ""} onClick={() => setView("meeting")} type="button">Meeting</button>
-        <button className={view === "history" ? "active" : ""} onClick={() => setView("history")} type="button">Meeting History</button>
+        <button className={view === "history" ? "active" : ""} onClick={() => { setHistoryTarget(null); setView("history"); }} type="button">Meeting History</button>
+        <button className={view === "actions" ? "active" : ""} onClick={() => setView("actions")} type="button">Action Items</button>
         <button className={view === "knowledge" ? "active" : ""} onClick={() => setView("knowledge")} type="button">Knowledge Base</button>
         <button className={view === "skills" ? "active" : ""} onClick={() => setView("skills")} type="button">Skills</button>
       </nav>
-      {view === "history" ? <MeetingHistoryView refreshKey={historyRefreshKey} /> : view === "knowledge" ? <KnowledgeBaseView /> : view === "skills" ? (
+      {view === "history" ? <MeetingHistoryView refreshKey={historyRefreshKey} openMeetingId={historyTarget} /> : view === "actions" ? <ActionItemsView refreshKey={historyRefreshKey} onOpenMeeting={(id) => { setHistoryTarget(id); setView("history"); }} /> : view === "knowledge" ? <KnowledgeBaseView /> : view === "skills" ? (
         <SkillsView
           meetingSkillSnapshot={meetingSkillSnapshot}
           onSelectedSkillIdsChanged={setSelectedSkillIds}

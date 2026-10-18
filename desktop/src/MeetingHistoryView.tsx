@@ -2,9 +2,9 @@ import { useEffect, useRef, useState } from "react";
 
 import { getMeeting, LatestHistoryRequest, loadMeetingRows, type MeetingDetail, type MeetingSummary } from "./meetingHistoryApi";
 
-export function MeetingHistoryView({ refreshKey }: { refreshKey: number }) {
+export function MeetingHistoryView({ refreshKey, openMeetingId = null }: { refreshKey: number; openMeetingId?: string | null }) {
   const [meetings, setMeetings] = useState<MeetingSummary[]>([]);
-  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [selectedId, setSelectedId] = useState<string | null>(openMeetingId);
   const [detail, setDetail] = useState<MeetingDetail | null>(null);
   const [listError, setListError] = useState<string | null>(null);
   const [detailError, setDetailError] = useState<string | null>(null);
