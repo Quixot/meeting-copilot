@@ -21,6 +21,22 @@ export type KnowledgeSearchResult = {
   similarity: number;
 };
 
+export type ZipImportResult = {
+  archive_name: string;
+  total_entries: number;
+  supported_entries: number;
+  imported: number;
+  skipped: number;
+  duplicates: number;
+  failed: number;
+  entries: {
+    path: string;
+    status: "imported" | "skipped" | "duplicate" | "failed";
+    document_id: string | null;
+    error: string | null;
+  }[];
+};
+
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
   const response = await fetch(`${backendHttpUrl}${path}`, init);
   if (!response.ok) {
@@ -36,6 +52,11 @@ export const knowledgeApi = {
     const formData = new FormData();
     formData.append("file", file);
     return request<KnowledgeDocument>("/api/knowledge/documents", { method: "POST", body: formData });
+  },
+  importZip: (file: File) => {
+    const formData = new FormData();
+    formData.append("file", file);
+    return request<ZipImportResult>("/api/knowledge/import-zip", { method: "POST", body: formData });
   },
   search: (query: string, limit = 5) =>
     request<KnowledgeSearchResult[]>("/api/knowledge/search", {

@@ -2,6 +2,7 @@ import hashlib
 import io
 import uuid
 from pathlib import Path
+from typing import Mapping
 
 import pymupdf
 from docx import Document as Docx
@@ -39,6 +40,8 @@ class DocumentIngestionService:
         media_type: str,
         data: bytes,
         session: AsyncSession,
+        *,
+        source_metadata: Mapping[str, str] | None = None,
     ) -> Document:
         if len(data) > self.config.max_upload_bytes:
             raise ValueError("Document exceeds the 20 MB upload limit.")
@@ -48,7 +51,13 @@ class DocumentIngestionService:
             raise DuplicateDocumentError("An identical document is already indexed.")
         await session.rollback()
 
-        safe_name = Path(filename).name
+        safe_name = (
+            source_metadata["archive_path"]
+            if source_metadata and "archive_path" in source_metadata
+            else Path(filename).name
+        )
+        if len(safe_name) > 255:
+            raise ValueError("Document source path exceeds 255 characters.")
         suffix = Path(filename).suffix.lower()
         document = Document(
             id=uuid.uuid4(),
@@ -80,6 +89,7 @@ class DocumentIngestionService:
                         metadata_={
                             "filename": safe_name,
                             **vector_metadata(self.embeddings.profile),
+                            **(source_metadata or {}),
                         },
                     )
                     for chunk, vector in zip(chunks, vectors, strict=True)

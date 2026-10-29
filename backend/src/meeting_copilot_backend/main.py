@@ -1,6 +1,7 @@
 import asyncio
 import json
 import logging
+import mimetypes
 import os
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
@@ -38,6 +39,13 @@ from meeting_copilot_backend.knowledge_database import get_session, sessions
 from meeting_copilot_backend.knowledge_models import Document, Skill
 from meeting_copilot_backend.knowledge_schemas import DocumentResponse, SearchRequest, SearchResult
 from meeting_copilot_backend.knowledge_service import DocumentIngestionService
+from meeting_copilot_backend.knowledge_zip import (
+    ZipImportConfig,
+    ZipImportError,
+    ZipImportResult,
+    ZipImportService,
+    spool_upload,
+)
 from meeting_copilot_backend.meeting_history import (
     MeetingDetail,
     MeetingHistoryRepository,
@@ -224,6 +232,20 @@ vad_config = VADConfig.from_environment()
 transcript_quality_gate = TranscriptQualityGate()
 embedding_service = EmbeddingService(SentenceTransformerEmbedder(knowledge_config))
 knowledge_service = DocumentIngestionService(embedding_service)
+
+
+async def ingest_zip_entry(path: str, content: bytes, metadata: dict[str, str]):
+    async with sessions() as session:
+        return await knowledge_service.ingest(
+            path,
+            mimetypes.guess_type(path)[0] or "application/octet-stream",
+            content,
+            session,
+            source_metadata=metadata,
+        )
+
+
+zip_import_service = ZipImportService(ingest_zip_entry, ZipImportConfig.from_environment())
 skill_service = SkillService()
 retrieval_service = RetrievalService(embedding_service)
 relevance_service = RelevanceService(RelevanceConfig.from_environment())
@@ -262,6 +284,23 @@ async def upload_document(
         )
     except ValueError as error:
         raise HTTPException(400, str(error)) from error
+
+
+@app.post("/api/knowledge/import-zip", response_model=ZipImportResult)
+async def import_knowledge_zip(file: UploadFile = File(...)) -> ZipImportResult:
+    archive_name = (file.filename or "").replace("\\", "/").split("/")[-1]
+    if len(archive_name) > 255:
+        raise HTTPException(400, "ZIP filename exceeds 255 characters.")
+    if not archive_name.casefold().endswith(".zip"):
+        raise HTTPException(400, "Upload a .zip archive.")
+    try:
+        source = await spool_upload(file, zip_import_service.config.max_zip_bytes)
+        try:
+            return await zip_import_service.import_archive(archive_name, source)
+        finally:
+            source.close()
+    except ZipImportError as error:
+        raise HTTPException(error.status_code, str(error)) from error
 
 
 @app.post("/api/knowledge/search", response_model=list[SearchResult])

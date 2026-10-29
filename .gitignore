@@ -72,6 +72,11 @@ backend/data/relevance_model_bakeoff/*
 backend/data/stt_terminology_benchmark/*
 !backend/data/stt_terminology_benchmark/manifest.jsonl
 
+# M21A contextual STT references only; recordings and reports stay local.
+!backend/data/stt_contextual_benchmark/
+backend/data/stt_contextual_benchmark/*
+!backend/data/stt_contextual_benchmark/manifest.jsonl
+
 # Track text-only repair cases; keep local model-generated reports out of Git.
 !backend/data/transcript_repair_eval/
 backend/data/transcript_repair_eval/*

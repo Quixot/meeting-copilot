@@ -1,0 +1,48 @@
+{"id":"en_iso_01","audio":"wav/en_iso_01.wav","language":"en","category":"isolated","reference":"AsyncIO.","expected_terms":["AsyncIO"]}
+{"id":"en_iso_02","audio":"wav/en_iso_02.wav","language":"en","category":"isolated","reference":"GIL.","expected_terms":["GIL"]}
+{"id":"en_iso_03","audio":"wav/en_iso_03.wav","language":"en","category":"isolated","reference":"CPython.","expected_terms":["CPython"]}
+{"id":"en_iso_04","audio":"wav/en_iso_04.wav","language":"en","category":"isolated","reference":"TaskGroup.","expected_terms":["TaskGroup"]}
+{"id":"en_iso_05","audio":"wav/en_iso_05.wav","language":"en","category":"isolated","reference":"ExceptionGroup.","expected_terms":["ExceptionGroup"]}
+{"id":"en_iso_06","audio":"wav/en_iso_06.wav","language":"en","category":"isolated","reference":"PyPy.","expected_terms":["PyPy"]}
+{"id":"en_python_01","audio":"wav/en_python_01.wav","language":"en","category":"python_sentence","reference":"AsyncIO uses an event loop.","expected_terms":["AsyncIO"]}
+{"id":"en_python_02","audio":"wav/en_python_02.wav","language":"en","category":"python_sentence","reference":"The GIL affects CPU-bound Python threads.","expected_terms":["GIL","Python"]}
+{"id":"en_python_03","audio":"wav/en_python_03.wav","language":"en","category":"python_sentence","reference":"TaskGroup manages related tasks.","expected_terms":["TaskGroup"]}
+{"id":"en_python_04","audio":"wav/en_python_04.wav","language":"en","category":"python_sentence","reference":"CPython is the reference implementation.","expected_terms":["CPython"]}
+{"id":"en_python_05","audio":"wav/en_python_05.wav","language":"en","category":"python_sentence","reference":"The coroutine returns an awaitable that the event loop schedules.","expected_terms":["coroutine","awaitable"]}
+{"id":"en_python_06","audio":"wav/en_python_06.wav","language":"en","category":"python_sentence","reference":"We use contextvars to keep request state separate across concurrent tasks.","expected_terms":["contextvars"]}
+{"id":"en_python_07","audio":"wav/en_python_07.wav","language":"en","category":"python_sentence","reference":"A subinterpreter can isolate execution within one process.","expected_terms":["subinterpreter"]}
+{"id":"en_python_08","audio":"wav/en_python_08.wav","language":"en","category":"python_sentence","reference":"A free-threaded Python build can run bytecode on multiple cores.","expected_terms":["free-threaded","Python"]}
+{"id":"en_python_09","audio":"wav/en_python_09.wav","language":"en","category":"python_sentence","reference":"ExceptionGroup collects errors from concurrent tasks.","expected_terms":["ExceptionGroup"]}
+{"id":"en_python_10","audio":"wav/en_python_10.wav","language":"en","category":"python_sentence","reference":"AsyncIO TaskGroup waits for its child tasks before leaving the block.","expected_terms":["AsyncIO","TaskGroup"]}
+{"id":"en_python_11","audio":"wav/en_python_11.wav","language":"en","category":"python_sentence","reference":"The GIL in CPython can limit CPU-bound threads but not every workload.","expected_terms":["GIL","CPython"]}
+{"id":"en_python_12","audio":"wav/en_python_12.wav","language":"en","category":"python_sentence","reference":"PyPy runs many Python programs without source changes.","expected_terms":["PyPy","Python"]}
+{"id":"en_negative_01","audio":"wav/en_negative_01.wav","language":"en","category":"hard_negative","reference":"Jill will call after lunch.","expected_terms":[]}
+{"id":"en_negative_02","audio":"wav/en_negative_02.wav","language":"en","category":"hard_negative","reference":"The pie tin is on the shelf.","expected_terms":[]}
+{"id":"en_negative_03","audio":"wav/en_negative_03.wav","language":"en","category":"hard_negative","reference":"Ask in the office when the meeting starts.","expected_terms":[]}
+{"id":"en_negative_04","audio":"wav/en_negative_04.wav","language":"en","category":"hard_negative","reference":"The task group meets every Friday.","expected_terms":[]}
+{"id":"en_negative_05","audio":"wav/en_negative_05.wav","language":"en","category":"hard_negative","reference":"We need a court routine for the rehearsal.","expected_terms":[]}
+{"id":"en_negative_06","audio":"wav/en_negative_06.wav","language":"en","category":"hard_negative","reference":"The silver thread runs through the fabric.","expected_terms":[]}
+{"id":"en_ordinary_01","audio":"wav/en_ordinary_01.wav","language":"en","category":"ordinary_control","reference":"We should discuss the budget after lunch.","expected_terms":[]}
+{"id":"en_ordinary_02","audio":"wav/en_ordinary_02.wav","language":"en","category":"ordinary_control","reference":"Could you send the revised notes tomorrow?","expected_terms":[]}
+{"id":"en_ordinary_03","audio":"wav/en_ordinary_03.wav","language":"en","category":"ordinary_control","reference":"I will meet the team at nine in the morning.","expected_terms":[]}
+{"id":"en_ordinary_04","audio":"wav/en_ordinary_04.wav","language":"en","category":"ordinary_control","reference":"The schedule changed because the room is unavailable.","expected_terms":[]}
+{"id":"en_ordinary_05","audio":"wav/en_ordinary_05.wav","language":"en","category":"ordinary_control","reference":"Please check the final draft before we share it.","expected_terms":[]}
+{"id":"en_ordinary_06","audio":"wav/en_ordinary_06.wav","language":"en","category":"ordinary_control","reference":"Everyone agreed to review the proposal next week.","expected_terms":[]}
+{"id":"en_technical_01","audio":"wav/en_technical_01.wav","language":"en","category":"technical_control","reference":"The Kubernetes cluster needs another node.","expected_terms":[]}
+{"id":"en_technical_02","audio":"wav/en_technical_02.wav","language":"en","category":"technical_control","reference":"The Rust compiler emitted a warning about ownership.","expected_terms":[]}
+{"id":"en_technical_03","audio":"wav/en_technical_03.wav","language":"en","category":"technical_control","reference":"A SQL transaction protects these updates.","expected_terms":[]}
+{"id":"en_technical_04","audio":"wav/en_technical_04.wav","language":"en","category":"technical_control","reference":"The browser caches the JavaScript bundle.","expected_terms":[]}
+{"id":"en_technical_05","audio":"wav/en_technical_05.wav","language":"en","category":"technical_control","reference":"The sensor sends data through a serial port.","expected_terms":[]}
+{"id":"en_technical_06","audio":"wav/en_technical_06.wav","language":"en","category":"technical_control","reference":"The network proxy rejects expired certificates.","expected_terms":[]}
+{"id":"ru_python_01","audio":"wav/ru_python_01.wav","language":"ru","category":"ru_python","reference":"В AsyncIO задачи работают через цикл событий.","expected_terms":["AsyncIO"]}
+{"id":"ru_python_02","audio":"wav/ru_python_02.wav","language":"ru","category":"ru_python","reference":"GIL ограничивает параллельную работу потоков в CPython.","expected_terms":["GIL","CPython"]}
+{"id":"ru_python_03","audio":"wav/ru_python_03.wav","language":"ru","category":"ru_python","reference":"TaskGroup ждёт завершения связанных задач.","expected_terms":["TaskGroup"]}
+{"id":"ru_python_04","audio":"wav/ru_python_04.wav","language":"ru","category":"ru_python","reference":"Эта coroutine возвращает awaitable для планировщика.","expected_terms":["coroutine","awaitable"]}
+{"id":"ru_python_05","audio":"wav/ru_python_05.wav","language":"ru","category":"ru_python","reference":"В Python модуль contextvars хранит локальное состояние задачи.","expected_terms":["Python","contextvars"]}
+{"id":"ru_python_06","audio":"wav/ru_python_06.wav","language":"ru","category":"ru_python","reference":"В free-threaded CPython сборке потоки могут выполнять код параллельно.","expected_terms":["free-threaded","CPython"]}
+{"id":"ru_control_01","audio":"wav/ru_control_01.wav","language":"ru","category":"ru_control","reference":"Нам нужно обсудить бюджет после обеда.","expected_terms":[]}
+{"id":"ru_control_02","audio":"wav/ru_control_02.wav","language":"ru","category":"ru_control","reference":"Пожалуйста отправьте обновлённые заметки завтра.","expected_terms":[]}
+{"id":"ru_control_03","audio":"wav/ru_control_03.wav","language":"ru","category":"ru_control","reference":"Я встречусь с командой утром в девять.","expected_terms":[]}
+{"id":"ru_control_04","audio":"wav/ru_control_04.wav","language":"ru","category":"ru_control","reference":"Расписание изменилось потому что комната занята.","expected_terms":[]}
+{"id":"ru_control_05","audio":"wav/ru_control_05.wav","language":"ru","category":"ru_control","reference":"Проверьте итоговый вариант перед отправкой.","expected_terms":[]}
+{"id":"ru_control_06","audio":"wav/ru_control_06.wav","language":"ru","category":"ru_control","reference":"Мы вернёмся к этому вопросу на следующей неделе.","expected_terms":[]}
