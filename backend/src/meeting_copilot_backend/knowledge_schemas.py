@@ -1,4 +1,5 @@
 from datetime import datetime
+from typing import Literal
 from uuid import UUID
 
 from pydantic import BaseModel, Field
@@ -12,6 +13,15 @@ class DocumentResponse(BaseModel):
     status: str
     created_at: datetime
     error_message: str | None = None
+
+
+class DeleteAllDocumentsRequest(BaseModel):
+    confirmation: Literal["DELETE ALL"]
+    expected_count: int = Field(ge=0)
+
+
+class DeleteAllDocumentsResponse(BaseModel):
+    deleted: int
 
 
 class SearchRequest(BaseModel):

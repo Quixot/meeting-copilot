@@ -4,6 +4,7 @@ import io
 import stat
 import struct
 import zipfile
+from contextlib import asynccontextmanager
 from datetime import datetime, timezone
 from types import SimpleNamespace
 from uuid import uuid4
@@ -26,6 +27,16 @@ pytestmark = pytest.mark.anyio
 
 def anyio_backend() -> str:
     return "asyncio"
+
+
+@pytest.fixture(autouse=True)
+def no_database_mutation_lock(monkeypatch) -> None:
+    class NoopCoordinator:
+        @asynccontextmanager
+        async def lock(self):
+            yield
+
+    monkeypatch.setattr(main, "knowledge_mutations", NoopCoordinator())
 
 
 def archive(entries: list[tuple[str | zipfile.ZipInfo, bytes]]) -> io.BytesIO:

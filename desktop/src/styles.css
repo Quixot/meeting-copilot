@@ -134,6 +134,13 @@ button:disabled {
 .knowledge-base { width: min(100%, 48rem); border: 1px solid #334155; border-radius: 1rem; background: #172033; padding: 2rem; }
 .knowledge-base section { border-top: 1px solid #334155; margin-top: 1.5rem; padding-top: 1.25rem; }
 .knowledge-base input { margin: 0.75rem 0; max-width: 100%; }
+.knowledge-documents-heading { display: flex; align-items: center; justify-content: space-between; gap: 1rem; }
+.knowledge-danger-button { background: #b91c1c; }
+.knowledge-danger-button:not(:disabled):hover { background: #991b1b; }
+.knowledge-delete-confirmation { margin-top: 1rem; padding: 1rem; border: 1px solid #ef4444; border-radius: 0.5rem; }
+.knowledge-delete-confirmation label { display: block; margin-top: 0.5rem; }
+.knowledge-delete-confirmation input { display: block; width: 100%; }
+.knowledge-delete-actions { display: flex; gap: 0.75rem; flex-wrap: wrap; }
 .knowledge-list, .knowledge-results { padding-left: 1.25rem; }
 .knowledge-list li { display: flex; justify-content: space-between; gap: 1rem; margin: 0.75rem 0; }
 .knowledge-results li { border-bottom: 1px solid #334155; margin: 1rem 0; padding-bottom: 0.75rem; }

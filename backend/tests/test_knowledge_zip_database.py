@@ -13,6 +13,7 @@ from sqlalchemy import delete, select
 from meeting_copilot_backend import main
 from meeting_copilot_backend.embeddings import EmbeddingService
 from meeting_copilot_backend.knowledge_config import KnowledgeConfig
+from meeting_copilot_backend.knowledge_deletion import KnowledgeMutationCoordinator
 from meeting_copilot_backend.knowledge_models import Document, DocumentChunk
 from meeting_copilot_backend.knowledge_service import DocumentIngestionService
 from meeting_copilot_backend.knowledge_zip import ZipImportConfig, ZipImportService
@@ -41,7 +42,8 @@ def make_archive(entries: list[tuple[str, bytes]]) -> bytes:
 async def test_api_import_persists_chunks_provenance_and_partial_results(
     destructive_test_database, tmp_path: Path, monkeypatch
 ) -> None:
-    sessions, _engine = destructive_test_database
+    sessions, test_engine = destructive_test_database
+    monkeypatch.setattr(main, "knowledge_mutations", KnowledgeMutationCoordinator(test_engine))
     marker = str(uuid4())
     ordinary = f"Ordinary {marker}".encode()
     first = f"Asyncio reference {marker}".encode()

@@ -37,6 +37,8 @@ export type ZipImportResult = {
   }[];
 };
 
+export type DeleteAllDocumentsResult = { deleted: number };
+
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
   const response = await fetch(`${backendHttpUrl}${path}`, init);
   if (!response.ok) {
@@ -66,4 +68,10 @@ export const knowledgeApi = {
     }),
   deleteDocument: (id: string) =>
     request<void>(`/api/knowledge/documents/${encodeURIComponent(id)}`, { method: "DELETE" }),
+  deleteAllDocuments: (token: string, expectedCount: number, confirmation: "DELETE ALL") =>
+    request<DeleteAllDocumentsResult>("/api/knowledge/documents/delete-all", {
+      method: "POST",
+      headers: { "content-type": "application/json", authorization: `Bearer ${token}` },
+      body: JSON.stringify({ confirmation, expected_count: expectedCount }),
+    }),
 };

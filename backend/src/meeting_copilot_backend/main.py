@@ -3,6 +3,7 @@ import json
 import logging
 import mimetypes
 import os
+import secrets
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from uuid import UUID
@@ -11,6 +12,7 @@ from fastapi import (
     Depends,
     FastAPI,
     File,
+    Header,
     HTTPException,
     Query,
     UploadFile,
@@ -35,9 +37,21 @@ from meeting_copilot_backend.context_retrieval import (
 from meeting_copilot_backend.embedding_profiles import profile_from_config
 from meeting_copilot_backend.embeddings import EmbeddingService, SentenceTransformerEmbedder
 from meeting_copilot_backend.knowledge_config import KnowledgeConfig
-from meeting_copilot_backend.knowledge_database import get_session, sessions
+from meeting_copilot_backend.knowledge_database import engine, get_session, sessions
+from meeting_copilot_backend.knowledge_deletion import (
+    DocumentCountChanged,
+    KnowledgeDeletionService,
+    KnowledgeMutationCoordinator,
+    StoredOriginalCleanupError,
+)
 from meeting_copilot_backend.knowledge_models import Document, Skill
-from meeting_copilot_backend.knowledge_schemas import DocumentResponse, SearchRequest, SearchResult
+from meeting_copilot_backend.knowledge_schemas import (
+    DeleteAllDocumentsRequest,
+    DeleteAllDocumentsResponse,
+    DocumentResponse,
+    SearchRequest,
+    SearchResult,
+)
 from meeting_copilot_backend.knowledge_service import DocumentIngestionService
 from meeting_copilot_backend.knowledge_zip import (
     ZipImportConfig,
@@ -232,6 +246,8 @@ vad_config = VADConfig.from_environment()
 transcript_quality_gate = TranscriptQualityGate()
 embedding_service = EmbeddingService(SentenceTransformerEmbedder(knowledge_config))
 knowledge_service = DocumentIngestionService(embedding_service)
+knowledge_mutations = KnowledgeMutationCoordinator(engine)
+knowledge_deletion = KnowledgeDeletionService(knowledge_config.storage_dir)
 
 
 async def ingest_zip_entry(path: str, content: bytes, metadata: dict[str, str]):
@@ -268,7 +284,7 @@ app.add_middleware(
     allow_origins=["http://localhost:5173", "http://127.0.0.1:5173"],
     allow_credentials=False,
     allow_methods=["GET", "POST", "PATCH", "DELETE"],
-    allow_headers=["content-type"],
+    allow_headers=["content-type", "authorization"],
 )
 
 
@@ -279,9 +295,11 @@ async def upload_document(
     if not file.filename:
         raise HTTPException(400, "A filename is required.")
     try:
-        return await knowledge_service.ingest(
-            file.filename, file.content_type or "", await file.read(), session
-        )
+        content = await file.read()
+        async with knowledge_mutations.lock():
+            return await knowledge_service.ingest(
+                file.filename, file.content_type or "", content, session
+            )
     except ValueError as error:
         raise HTTPException(400, str(error)) from error
 
@@ -296,7 +314,8 @@ async def import_knowledge_zip(file: UploadFile = File(...)) -> ZipImportResult:
     try:
         source = await spool_upload(file, zip_import_service.config.max_zip_bytes)
         try:
-            return await zip_import_service.import_archive(archive_name, source)
+            async with knowledge_mutations.lock():
+                return await zip_import_service.import_archive(archive_name, source)
         finally:
             source.close()
     except ZipImportError as error:
@@ -316,13 +335,38 @@ async def list_documents(session: AsyncSession = Depends(get_session)):
     return (await session.scalars(select(Document).order_by(Document.created_at.desc()))).all()
 
 
+@app.post("/api/knowledge/documents/delete-all", response_model=DeleteAllDocumentsResponse)
+async def delete_all_documents(
+    request: DeleteAllDocumentsRequest,
+    authorization: str | None = Header(default=None),
+    session: AsyncSession = Depends(get_session),
+) -> DeleteAllDocumentsResponse:
+    configured_token = os.getenv("KB_DELETE_ALL_TOKEN", "")
+    if len(configured_token) < 16:
+        raise HTTPException(503, "Bulk deletion is disabled; configure KB_DELETE_ALL_TOKEN.")
+    scheme, _, supplied_token = (authorization or "").partition(" ")
+    if scheme.casefold() != "bearer" or not secrets.compare_digest(
+        supplied_token.encode("utf-8"), configured_token.encode("utf-8")
+    ):
+        raise HTTPException(401, "Bulk deletion authorization failed.")
+    try:
+        async with knowledge_mutations.lock():
+            deleted = await knowledge_deletion.delete_all(session, request.expected_count)
+    except DocumentCountChanged as error:
+        raise HTTPException(409, str(error)) from error
+    except StoredOriginalCleanupError as error:
+        raise HTTPException(500, str(error)) from error
+    return DeleteAllDocumentsResponse(deleted=deleted)
+
+
 @app.delete("/api/knowledge/documents/{document_id}", status_code=204)
 async def delete_document(document_id: str, session: AsyncSession = Depends(get_session)) -> None:
-    document = await session.get(Document, document_id)
-    if document is None:
-        raise HTTPException(404, "Document not found.")
-    await session.delete(document)
-    await session.commit()
+    async with knowledge_mutations.lock():
+        document = await session.get(Document, document_id)
+        if document is None:
+            raise HTTPException(404, "Document not found.")
+        await session.delete(document)
+        await session.commit()
 
 
 @app.get("/api/skills", response_model=list[SkillResponse])

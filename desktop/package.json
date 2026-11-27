@@ -9,6 +9,7 @@
     "typecheck": "tsc --noEmit",
     "verify:resampler": "node scripts/verify-resampler.mjs",
     "verify:knowledge-upload": "node scripts/verify-knowledge-upload.mjs",
+    "verify:knowledge-delete-all": "node scripts/verify-knowledge-delete-all.mjs",
     "verify:context-provenance": "node scripts/verify-context-provenance.mjs",
     "verify:suggestion-lifecycle": "node scripts/verify-suggestion-lifecycle.mjs",
     "verify:meeting-artifact": "node scripts/verify-meeting-artifact.mjs",
