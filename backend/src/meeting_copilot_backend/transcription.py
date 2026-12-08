@@ -7,7 +7,7 @@ import logging
 import os
 from dataclasses import dataclass
 from time import perf_counter
-from typing import Protocol
+from typing import Callable, Protocol
 
 import numpy
 
@@ -222,7 +222,12 @@ class TranscriptionService:
         self._debug_capture = debug_capture
         self._lock = asyncio.Lock()
 
-    async def transcribe(self, segment: CompletedSpeechSegment) -> TranscriptResult | None:
+    async def transcribe(
+        self,
+        segment: CompletedSpeechSegment,
+        *,
+        observe_result: Callable[[BackendTranscription, int], None] | None = None,
+    ) -> TranscriptResult | None:
         if not segment.frames or segment.duration_ms <= 0:
             return None
         started_at = perf_counter()
@@ -230,6 +235,13 @@ class TranscriptionService:
         async with self._lock:
             transcription = await asyncio.to_thread(self._backend.transcribe, segment)
         elapsed_ms = round((perf_counter() - started_at) * 1_000)
+        if observe_result is not None:
+            try:
+                observe_result(transcription, elapsed_ms)
+            except Exception:
+                logger.warning(
+                    "STT result observer failed; continuing transcription.", exc_info=True
+                )
         if not transcription.text:
             return None
         return TranscriptResult(

@@ -60,6 +60,7 @@ class MeetingSessionRegistry:
         artifact_provider: MeetingArtifactProvider | None = None,
         artifact_config: ArtifactConfig | None = None,
         history: MeetingHistoryRepository | None = None,
+        trace_event: Callable[..., None] | None = None,
     ) -> None:
         self._retrieval = retrieval
         self._relevance = relevance
@@ -69,6 +70,7 @@ class MeetingSessionRegistry:
         self._artifact_provider = artifact_provider or create_meeting_artifact_provider()
         self._artifact_config = artifact_config or ArtifactConfig.from_environment()
         self._history = history
+        self._trace_event = trace_event
         self._language = TypeAdapter(SuggestionLanguage).validate_python(language)
         self._sessions: dict[str, MeetingSessionState] = {}
         self._activation_lock = asyncio.Lock()
@@ -208,12 +210,30 @@ class MeetingSessionRegistry:
         ):
             results = event.get("results")
             if isinstance(results, list):
+                if self._trace_event is not None:
+                    self._trace_event(session_id, "suggestion.trigger", context_count=len(results))
                 logger.info(
                     "context.updated handed to SuggestionCoordinator session=%s results=%s",
                     session_id,
                     len(results),
                 )
                 state.suggestions.context_updated(results)
+        if self._trace_event is not None and event.get("type") in {
+            "context.updated",
+            "context.error",
+            "suggestion.started",
+            "suggestion.updated",
+            "suggestion.error",
+        }:
+            event_type = str(event["type"])
+            details: dict[str, object] = {}
+            if event_type == "context.updated":
+                details["result_count"] = len(event.get("results", []))
+            elif event_type.startswith("suggestion."):
+                details["generation_id"] = event.get("generation_id")
+                if event_type == "suggestion.updated":
+                    details["suggestion_count"] = len(event.get("suggestions", []))
+            self._trace_event(session_id, event_type, **details)
         state = self._sessions.get(session_id)
         while state and state.connections:
             token = min(state.connections)

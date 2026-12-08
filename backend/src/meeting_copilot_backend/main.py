@@ -6,6 +6,7 @@ import os
 import secrets
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
+from dataclasses import asdict
 from uuid import UUID
 
 from fastapi import (
@@ -71,6 +72,10 @@ from meeting_copilot_backend.relevance import RelevanceConfig, RelevanceService
 from meeting_copilot_backend.retrieval import RetrievalService
 from meeting_copilot_backend.skill_schemas import SkillDetailResponse, SkillResponse
 from meeting_copilot_backend.skills import DuplicateSkillError, SkillService, resolve_skills
+from meeting_copilot_backend.speech_benchmark_trace import (
+    SpeechBenchmarkTrace,
+    SpeechBenchmarkTraces,
+)
 from meeting_copilot_backend.speech_segmentation import CompletedSpeechSegment
 from meeting_copilot_backend.stt_debug import debug_capture_from_environment
 from meeting_copilot_backend.transcript_quality import TranscriptQualityGate
@@ -242,6 +247,7 @@ transcription_service = TranscriptionService(
     FasterWhisperBackend(transcription_config),
     debug_capture=debug_capture_from_environment(),
 )
+benchmark_traces = SpeechBenchmarkTraces.from_environment(transcription_config)
 vad_config = VADConfig.from_environment()
 transcript_quality_gate = TranscriptQualityGate()
 embedding_service = EmbeddingService(SentenceTransformerEmbedder(knowledge_config))
@@ -277,6 +283,7 @@ meeting_sessions = MeetingSessionRegistry(
     repair_timeout_seconds=repair_config.timeout_seconds,
     context_config=ContextRetrievalConfig.from_environment(),
     history=meeting_history,
+    trace_event=benchmark_traces.record,
 )
 app = FastAPI(title="Meeting Copilot Backend", lifespan=lifespan)
 app.add_middleware(
@@ -458,6 +465,8 @@ async def websocket_endpoint(websocket: WebSocket) -> None:
     ingestor = AudioIngestor(vad_config=vad_config)
     context_retriever: MeetingContextRetriever | None = None
     meeting_session_id: str | None = None
+    benchmark_trace: SpeechBenchmarkTrace | None = None
+    active_chunk_id: str | None = None
     pending: set[asyncio.Task[None]] = set()
     is_streaming = False
     await websocket.accept()
@@ -477,6 +486,17 @@ async def websocket_endpoint(websocket: WebSocket) -> None:
                 if isinstance(control, dict) and control.get("type") == "audio.stop":
                     source_before_stop = ingestor.source
                     final_segment = ingestor.finalize().completed_segment
+                    if final_segment is not None and benchmark_trace is not None:
+                        active_chunk_id = active_chunk_id or benchmark_trace.next_chunk_id(
+                            final_segment.source
+                        )
+                        benchmark_trace.record(
+                            "acoustic.ended",
+                            source=final_segment.source,
+                            chunk_id=active_chunk_id,
+                            duration_ms=final_segment.duration_ms,
+                            boundary_reason="stop",
+                        )
                 is_streaming = await handle_control_message(
                     websocket, raw_control, ingestor, is_streaming
                 )
@@ -518,6 +538,9 @@ async def websocket_endpoint(websocket: WebSocket) -> None:
                                 await send_audio_error(websocket, str(error))
                                 is_streaming = False
                             else:
+                                benchmark_trace = benchmark_traces.acquire(meeting_session_id)
+                                if benchmark_trace is not None:
+                                    benchmark_trace.record("stream.started", source=ingestor.source)
                                 await websocket.send_json(
                                     {
                                         "type": "audio.status",
@@ -527,12 +550,19 @@ async def websocket_endpoint(websocket: WebSocket) -> None:
                                 )
                 if isinstance(control, dict) and control.get("type") == "audio.stop":
                     if final_segment is not None and context_retriever is not None:
-                        task = await create_transcript_task(
+                        arguments = (
                             websocket,
                             ingestor,
                             final_segment,
                             context_retriever,
                             meeting_session_id,
+                        )
+                        task = (
+                            await create_transcript_task(
+                                *arguments, trace=benchmark_trace, chunk_id=active_chunk_id
+                            )
+                            if benchmark_trace is not None
+                            else await create_transcript_task(*arguments)
                         )
                         if task is not None:
                             pending.add(task)
@@ -542,6 +572,11 @@ async def websocket_endpoint(websocket: WebSocket) -> None:
                     completed = await meeting_sessions.deactivate(
                         meeting_session_id, source_before_stop, websocket, finalize=True
                     )
+                    if benchmark_trace is not None:
+                        benchmark_trace.record("stream.stopped", source=source_before_stop)
+                        benchmark_traces.release(meeting_session_id)
+                        benchmark_trace = None
+                        active_chunk_id = None
                     await websocket.send_json(
                         {
                             "type": "audio.stop.completed",
@@ -564,19 +599,46 @@ async def websocket_endpoint(websocket: WebSocket) -> None:
                     {"type": "audio.level", "source": ingestor.source, "level": result.level}
                 )
                 for event in result.segmentation.events:
+                    if benchmark_trace is not None:
+                        if event.type == "speech.started":
+                            active_chunk_id = benchmark_trace.next_chunk_id(event.source)
+                            benchmark_trace.record(
+                                "acoustic.started", source=event.source, chunk_id=active_chunk_id
+                            )
+                        elif event.type == "speech.ended":
+                            active_chunk_id = active_chunk_id or benchmark_trace.next_chunk_id(
+                                event.source
+                            )
+                            benchmark_trace.record(
+                                "acoustic.ended",
+                                source=event.source,
+                                chunk_id=active_chunk_id,
+                                duration_ms=event.duration_ms,
+                                boundary_reason=(
+                                    "silero_end" if vad_config.provider == "silero" else "silence"
+                                ),
+                            )
                     payload: dict[str, object] = {"type": event.type, "source": event.source}
                     if event.duration_ms is not None:
                         payload["duration_ms"] = event.duration_ms
                     await websocket.send_json(payload)
                 segment = result.segmentation.completed_segment
                 if segment is not None and context_retriever is not None:
-                    task = await create_transcript_task(
+                    arguments = (
                         websocket,
                         ingestor,
                         segment,
                         context_retriever,
                         meeting_session_id,
                     )
+                    task = (
+                        await create_transcript_task(
+                            *arguments, trace=benchmark_trace, chunk_id=active_chunk_id
+                        )
+                        if benchmark_trace is not None
+                        else await create_transcript_task(*arguments)
+                    )
+                    active_chunk_id = None
                     if task is not None:
                         pending.add(task)
                         task.add_done_callback(pending.discard)
@@ -588,6 +650,9 @@ async def websocket_endpoint(websocket: WebSocket) -> None:
         for task in pending:
             task.cancel()
         await meeting_sessions.deactivate(meeting_session_id, source, websocket)
+        if benchmark_trace is not None:
+            benchmark_trace.record("stream.disconnected", source=source)
+            benchmark_traces.release(meeting_session_id)
 
 
 async def emit_transcript(
@@ -595,9 +660,34 @@ async def emit_transcript(
     segment: CompletedSpeechSegment,
     context_retriever: MeetingContextRetriever,
     meeting_session_id: str | None,
+    *,
+    trace: SpeechBenchmarkTrace | None = None,
+    chunk_id: str | None = None,
 ) -> None:
+    raw_observed = False
     try:
-        result = await transcription_service.transcribe(segment)
+        if trace is None:
+            result = await transcription_service.transcribe(segment)
+        else:
+
+            def observe_result(transcription, elapsed_ms: int) -> None:
+                nonlocal raw_observed
+                raw_observed = True
+                trace.record(
+                    "transcription.result",
+                    source=segment.source,
+                    chunk_id=chunk_id,
+                    text=transcription.text,
+                    language=transcription.language,
+                    diagnostics=(
+                        asdict(transcription.diagnostics)
+                        if transcription.diagnostics is not None
+                        else None
+                    ),
+                    transcription_ms=elapsed_ms,
+                )
+
+            result = await transcription_service.transcribe(segment, observe_result=observe_result)
         if result is None:
             return
         logger.info(
@@ -619,6 +709,14 @@ async def emit_transcript(
             }
         )
         decision = transcript_quality_gate.evaluate(result.text)
+        if trace is not None:
+            trace.record(
+                "quality.decision",
+                source=result.source,
+                chunk_id=chunk_id,
+                accepted=decision.accepted_for_reasoning,
+                reasons=[reason.value for reason in decision.reasons],
+            )
         context_logger.info(
             "Transcript quality session=%s source=%s accepted_for_reasoning=%s reasons=%s",
             meeting_session_id,
@@ -673,11 +771,19 @@ async def emit_transcript(
             result.source,
         )
         meeting_sessions.add_utterance(meeting_session_id, result.source, result.text)
+        if trace is not None:
+            trace.record("retrieval.trigger", source=result.source, chunk_id=chunk_id)
         context_retriever.add(result)
     except asyncio.CancelledError:
         raise
     except Exception:
         logger.exception("Transcription failed for %s audio.", segment.source)
+        if trace is not None:
+            trace.record(
+                "pipeline.error" if raw_observed else "transcription.error",
+                source=segment.source,
+                chunk_id=chunk_id,
+            )
         try:
             await websocket.send_json(
                 {
@@ -696,6 +802,9 @@ async def create_transcript_task(
     segment: CompletedSpeechSegment,
     context_retriever: MeetingContextRetriever,
     meeting_session_id: str | None,
+    *,
+    trace: SpeechBenchmarkTrace | None = None,
+    chunk_id: str | None = None,
 ) -> asyncio.Task[None] | None:
     """Validate a completed candidate before scheduling its unchanged PCM for STT."""
     try:
@@ -706,7 +815,11 @@ async def create_transcript_task(
             websocket,
             "Silero validation failed; future speech segments will continue.",
         )
+        if trace is not None:
+            trace.record("vad.decision", source=segment.source, chunk_id=chunk_id, accepted=False)
         return None
+    if trace is not None:
+        trace.record("vad.decision", source=segment.source, chunk_id=chunk_id, accepted=accepted)
     if not accepted:
         logger.debug(
             "VAD hybrid rejected completed segment source=%s audio_ms=%s",
@@ -714,8 +827,19 @@ async def create_transcript_task(
             segment.duration_ms,
         )
         return None
+    if trace is None:
+        return asyncio.create_task(
+            emit_transcript(websocket, segment, context_retriever, meeting_session_id)
+        )
     return asyncio.create_task(
-        emit_transcript(websocket, segment, context_retriever, meeting_session_id)
+        emit_transcript(
+            websocket,
+            segment,
+            context_retriever,
+            meeting_session_id,
+            trace=trace,
+            chunk_id=chunk_id,
+        )
     )
 
 

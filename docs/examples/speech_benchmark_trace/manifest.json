@@ -1,0 +1,44 @@
+{
+  "version": 1,
+  "run_id": "91c521b1-d6bb-47c6-868c-882a2c1ab5e8",
+  "session_id": "synthetic-example",
+  "status": "complete",
+  "started_utc": "2026-11-27T11:10:58.730885+00:00",
+  "finished_utc": "2026-11-27T11:10:58.733092+00:00",
+  "clock": "backend_monotonic_relative_ms",
+  "capture_channels_are_speakers": false,
+  "audio_recorded": false,
+  "stt": {
+    "model_name": "base.en",
+    "language": "en",
+    "device": "cpu",
+    "compute_type": "int8",
+    "beam_size": 1,
+    "vad_filter": false,
+    "condition_on_previous_text": false,
+    "hotwords_present": false,
+    "fingerprint_sha256": "828a25c5515131a83ebba0f5bde570d283d79bfa8e35703c75e2153230621b8c"
+  },
+  "video": {
+    "video_url": null,
+    "interval_start_seconds": null,
+    "interval_end_seconds": null,
+    "playback_speed": null,
+    "interruptions": []
+  },
+  "event_counts": {
+    "stream.started": 1,
+    "acoustic.started": 1,
+    "acoustic.ended": 1,
+    "vad.decision": 1,
+    "transcription.result": 1,
+    "quality.decision": 1,
+    "retrieval.trigger": 1,
+    "context.updated": 1,
+    "suggestion.trigger": 1,
+    "stream.stopped": 1
+  },
+  "written_events": 10,
+  "dropped_events": 0,
+  "writer_error": null
+}
